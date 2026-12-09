@@ -88,12 +88,15 @@ is in [docs/architecture.md](docs/architecture.md).
 ├── examples/chatbot/           Demo app: chat with a tool-using agent on OpenRouter, traced into
 │                               MongoDB, with Traces and Costs pages (Streamlit, no Docker)
 ├── infra/stage1/               Docker Compose: PostgreSQL + a provisioned Grafana dashboard
-├── docs/                       Architecture, research report and notes, the visual plan, screenshots
+├── docs/                       Usage guide, architecture, research report and notes, the visual plan
 ├── .env.example                Settings for the demo app (copy to .env, which git ignores)
 └── .github/workflows/          CI: tests against real PostgreSQL, MySQL and MongoDB
 ```
 
 ## Quick start
+
+New here? The **[usage guide](docs/usage-guide.md)** walks through setup, testing, the chatbot,
+watching traces arrive live and PostgreSQL, step by step, with fixes for common errors.
 
 ### 1. Use the SDK in your app
 
@@ -150,8 +153,8 @@ See [infra/stage1/README.md](infra/stage1/README.md).
 
 ```bash
 cd sdk/python
-python -m venv .venv && .venv/Scripts/python -m pip install -e ".[dev,postgres,mysql,mongo]"
-.venv/Scripts/python -m pytest                     # database tests skip unless you point them at a database:
+python -m venv venv && venv/Scripts/python -m pip install -e ".[dev,postgres,mysql,mongo]"
+venv/Scripts/python -m pytest                      # database tests skip unless you point them at a database:
 # LLMTRACE_TEST_PG_DSN=postgresql://...  LLMTRACE_TEST_MYSQL_URL=mysql://...  LLMTRACE_TEST_MONGO_URL=mongodb://...
 
 cd ../../examples/chatbot && .venv/Scripts/python -m pytest     # chatbot tests (no network, no API key)

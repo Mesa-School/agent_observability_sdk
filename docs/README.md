@@ -2,6 +2,7 @@
 
 | Document | What it covers |
 |---|---|
+| [usage-guide.md](usage-guide.md) | **Start here.** Set up, test, run the chatbot, watch traces arrive live, use PostgreSQL, fix common errors |
 | [architecture.md](architecture.md) | How the SDK works: components, the request path, data model, failure handling, stage 1 → 2 |
 | [../sdk/python/README.md](../sdk/python/README.md) | Using the SDK: install, tracing, privacy, cost, stores, operating it, tests |
 | [../examples/chatbot/README.md](../examples/chatbot/README.md) | The demo chatbot: OpenRouter agent traced into MongoDB, with a trace viewer |
