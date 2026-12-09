@@ -134,7 +134,7 @@ See [infra/stage1/README.md](infra/stage1/README.md).
 | **Agents** | `@llmtrace.trace` and `with llmtrace.span(...)` for agent steps, tools and retrieval. Nested spans form the trace tree, also across `asyncio.gather`. User, session, tags and metadata via `llmtrace.context(...)`. |
 | **Cost** | Uses the provider's reported cost when there is one, including OpenRouter BYOK. Otherwise a dated price table with cache reads and writes, reasoning tokens, long-context tiers and batch/flex tiers. Every row records how its cost was found. |
 | **Storage** | PostgreSQL, MySQL, MongoDB, JSON Lines, or your own `write_spans()`. The table definition comes from `python -m llmtrace ddl postgres`. |
-| **Privacy** | Prompts and outputs are **not** stored unless you set `capture_content=True`. A `mask` function redacts content before it leaves the process. Long fields are truncated. |
+| **Privacy** | Prompts, outputs and error messages are **not** stored unless you set `capture_content=True`. Errors are still recorded by type, HTTP status and error code. A `mask` function redacts content before it leaves the process. Long fields are truncated. |
 | **Safety** | The request path never blocks and never raises. Memory use is bounded. Forking servers (gunicorn, uWSGI, Celery) get fresh connections in each child. `flush()` is there for serverless. |
 
 ## Development

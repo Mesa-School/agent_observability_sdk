@@ -93,12 +93,15 @@ reads `chunk.choices[0]`. Responses API and Anthropic streams always include usa
 
 ## Privacy: prompts and outputs
 
-`capture_content=False` is the default, so prompts, outputs and function arguments are **not stored**.
-Timing, model, tokens, cost, errors and IDs are always stored. You can turn content capture on, and
-you can redact before anything leaves the process:
+`capture_content=False` is the default, so prompts, outputs, function arguments and error messages
+are **not stored**. Timing, model, tokens, cost and IDs are always stored, and so is the type of any
+error. An error's message counts as content, because a provider error can repeat the prompt. By
+default the `error` field holds only the exception type and, for API errors, the HTTP status and
+error code, for example `RateLimitError (status 429, code rate_limit_exceeded)`. You can turn content
+capture on, and you can redact before anything leaves the process:
 
 ```python
-def mask(value):                 # runs on the background thread, on every input/output
+def mask(value):                 # runs on the background thread, on every input, output and error message
     return redact_emails(value)  # your function; if it raises, the field is stored as "[redacted: mask failed]"
 
 llmtrace.init(store=store, capture_content=True, mask=mask, max_field_chars=20_000)

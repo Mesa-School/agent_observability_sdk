@@ -129,7 +129,28 @@ def test_an_api_error_marks_the_span_and_is_reraised(store):
     with pytest.raises(openai.InternalServerError):
         c.chat.completions.create(model="gpt-6.2-sol", messages=MESSAGES)
     s = only_span(store)
-    assert s["status"] == "error" and "InternalServerError" in s["error"]
+    assert s["status"] == "error"
+    assert s["error"] == "InternalServerError (status 500)"
+
+
+def test_an_api_error_keeps_its_status_and_code_but_not_its_message(store):
+    body = {"error": {"message": "Rate limit reached for org-7Qx on behalf of jane@example.com",
+                      "type": "requests", "code": "rate_limit_exceeded"}}
+    c = llmtrace.wrap(client(handler(body, status=429)))
+    with pytest.raises(openai.RateLimitError):
+        c.chat.completions.create(model="gpt-6.2-sol", messages=MESSAGES)
+    s = only_span(store)
+    assert s["error"] == "RateLimitError (status 429, code rate_limit_exceeded)"
+
+
+def test_with_content_capture_an_api_error_also_keeps_its_message(content_store):
+    body = {"error": {"message": "Rate limit reached", "type": "requests", "code": "rate_limit_exceeded"}}
+    c = llmtrace.wrap(client(handler(body, status=429)))
+    with pytest.raises(openai.RateLimitError):
+        c.chat.completions.create(model="gpt-6.2-sol", messages=MESSAGES)
+    s = only_span(content_store)
+    assert s["error"].startswith("RateLimitError (status 429, code rate_limit_exceeded): ")
+    assert "Rate limit reached" in s["error"]
 
 
 def test_wrapping_twice_still_records_one_span(store):

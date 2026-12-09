@@ -89,7 +89,6 @@ def to_row(rec: dict, state) -> dict:
         "type",
         "name",
         "status",
-        "error",
         "provider",
         "model",
         "user_id",
@@ -97,6 +96,7 @@ def to_row(rec: dict, state) -> dict:
         "tags",
     ):
         row[key] = rec.get(key)
+    row["error"] = _error_text(rec.get("error"), state)
     row["start_time"] = _time(rec["start_ns"])
     row["end_time"] = _time(rec["end_ns"])
     row["first_token_at"] = _time(rec.get("first_token_ns"))
@@ -127,6 +127,38 @@ def _content(value: Any, state) -> Any:
             "preview": text[: state.max_field_chars],
         }
     return v
+
+
+MAX_ERROR_CHARS = 2000
+
+
+def _error_text(info: Any, state) -> Any:
+    """Format an error as e.g. RateLimitError (status 429, code rate_limit_exceeded).
+
+    The message is appended only with capture_content, masked first and then truncated,
+    like any other content.
+    """
+    if not isinstance(info, dict):
+        return None
+    details = []
+    if info.get("status_code") is not None:
+        details.append(f"status {info['status_code']}")
+    if info.get("code"):
+        details.append(f"code {info['code']}")
+    text = str(info.get("type") or "Error")
+    if details:
+        text += f" ({', '.join(details)})"
+    message = info.get("message")
+    if message is not None and state.capture_content:
+        if state.mask is not None:
+            try:
+                message = state.mask(message)
+            except Exception:
+                message = "[redacted: mask failed]"
+        if not isinstance(message, str):
+            message = json.dumps(jsonable(message), ensure_ascii=False, default=str)
+        text += f": {message}"
+    return text[:MAX_ERROR_CHARS]
 
 
 def _apply_usage_and_cost(row: dict, rec: dict, usage_raw: Any, state) -> None:

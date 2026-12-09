@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import inspect
+import re
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -102,10 +103,10 @@ class Span:
             return
         self._done = True
         self.end_ns = time.time_ns()
+        ctx, st = self._ctx, self._state
         if error is not None:
             self.status = "error"
-            self.error = f"{type(error).__name__}: {error}"[:2000]
-        ctx, st = self._ctx, self._state
+            self.error = _error_info(error, st.capture_content)
         attributes = {
             **st.static_attributes,
             **ctx.get("metadata", {}),
@@ -136,6 +137,36 @@ class Span:
                 "attributes": attributes,
             }
         )
+
+
+_SAFE_CODE = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
+
+
+def _error_info(error: BaseException, capture_content: bool) -> dict:
+    """What to keep about an exception.
+
+    The message is content: a provider error can echo the prompt and a tool error its
+    arguments, so it is kept only with capture_content, and prepare masks it like any
+    other content. An API error's HTTP status and short code (rate_limit_exceeded) are
+    fixed identifiers, so they are always kept.
+    """
+    status = getattr(error, "status_code", None)
+    status = status if isinstance(status, int) and not isinstance(status, bool) else None
+    code = getattr(error, "code", None) if status is not None else None
+    code = code if isinstance(code, str) and _SAFE_CODE.fullmatch(code) else None
+    return {
+        "type": type(error).__name__,
+        "status_code": status,
+        "code": code,
+        "message": _message(error) if capture_content else None,
+    }
+
+
+def _message(error: BaseException) -> str:
+    try:
+        return str(error)
+    except Exception:  # a broken __str__ must not replace the app's own exception
+        return "[message unavailable]"
 
 
 class _NoopSpan:

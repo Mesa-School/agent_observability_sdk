@@ -85,7 +85,8 @@ One row (or document) per span. Every store has the same fields:
 | Field | Meaning |
 |---|---|
 | `project_id`, `trace_id`, `span_id`, `parent_span_id` | Identity and tree. IDs are time-ordered UUIDv7s. The key is `(project_id, span_id)`. |
-| `type`, `name`, `status`, `error` | `agent` / `llm` / `tool` / anything you choose; `ok` or `error` |
+| `type`, `name`, `status` | `agent` / `llm` / `tool` / anything you choose; `ok` or `error` |
+| `error` | Exception type, plus the HTTP status and error code for API errors, for example `RateLimitError (status 429, code rate_limit_exceeded)`. The message is added only with `capture_content=True`, after masking. At most 2,000 characters. |
 | `start_time`, `end_time`, `first_token_at` | Timing, in UTC |
 | `provider`, `model` | e.g. `openrouter`, `google/gemini-3.7-flash`. OpenRouter's upstream provider goes in `attributes`. |
 | `input_tokens`, `cache_read_tokens`, `cache_write_tokens`, `output_tokens`, `reasoning_tokens` | Usage, normalised across providers. `input_tokens` excludes cache reads. |

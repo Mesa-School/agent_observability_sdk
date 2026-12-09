@@ -84,7 +84,68 @@ def test_an_exception_marks_the_span_as_error_and_is_reraised(store):
         boom()
     [s] = flushed(store)
     assert s["status"] == "error"
-    assert "ValueError: bad input" in s["error"]
+    assert s["error"] == "ValueError"
+
+
+def test_an_error_message_is_content_and_is_not_stored_by_default(store):
+    # Exception messages often repeat user data: a provider 400 can echo the prompt.
+    with pytest.raises(ValueError):
+        with llmtrace.span("lookup"):
+            raise ValueError("no account for jane@example.com")
+    [s] = flushed(store)
+    assert s["error"] == "ValueError"
+    assert "jane@example.com" not in str(s)
+
+
+def content_store(**kw):
+    s = MemoryStore()
+    llmtrace.init(store=s, project="test", flush_interval_s=0.01, capture_content=True, **kw)
+    return s
+
+
+def fail_with(message):
+    with pytest.raises(ValueError):
+        with llmtrace.span("lookup"):
+            raise ValueError(message)
+
+
+def test_with_content_capture_the_error_message_goes_through_the_mask():
+    s = content_store(mask=lambda v: v.replace("jane@example.com", "[email]") if isinstance(v, str) else v)
+    fail_with("no account for jane@example.com")
+    [span] = flushed(s)
+    assert span["error"] == "ValueError: no account for [email]"
+
+
+def test_a_failing_mask_redacts_the_error_message():
+    def broken_mask(v):
+        raise RuntimeError("mask bug")
+
+    s = content_store(mask=broken_mask)
+    fail_with("no account for jane@example.com")
+    [span] = flushed(s)
+    assert span["error"] == "ValueError: [redacted: mask failed]"
+
+
+class Unprintable(Exception):
+    def __str__(self):
+        raise RuntimeError("broken __str__")
+
+
+def test_an_exception_that_cannot_be_printed_is_still_reraised_unchanged():
+    s = content_store()
+    with pytest.raises(Unprintable):
+        with llmtrace.span("lookup"):
+            raise Unprintable()
+    [span] = flushed(s)
+    assert span["error"] == "Unprintable: [message unavailable]"
+
+
+def test_a_long_error_message_is_truncated():
+    s = content_store()
+    fail_with("x" * 10_000)
+    [span] = flushed(s)
+    assert span["error"].startswith("ValueError: xxx")
+    assert len(span["error"]) == 2000
 
 
 def test_context_attributes_are_copied_onto_every_span(store):
