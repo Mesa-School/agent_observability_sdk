@@ -38,6 +38,30 @@ On first start, the app creates the `llm_spans` collection and its indexes in `M
 - **Costs:** spend, turns, LLM and tool calls, tokens, errors, and latency percentiles. Spend is
   shown over time, by model and by user.
 
+## Watch spans arrive live
+
+Run the watcher in a second terminal, then chat in the first (web app or `cli.py`):
+
+```bash
+.venv/Scripts/python watch.py
+```
+
+Each line is printed the moment the SDK's background thread writes that span to MongoDB, while
+the agent keeps working. A span is written when it ends, so the steps come first and the whole
+turn (`chat_turn`) comes last. One real turn:
+
+```
+Watching agent_observability.llm_spans for project 'chatbot'. Chat in another terminal; Ctrl+C to stop.
+15:31:53.584    llm   chat google/gemini-3.7-flash          3,037 ms  187 in / 128 out  $0.001241  trace 154ea1a0
+15:31:53.585    tool  calculator                                0 ms  trace 154ea1a0
+15:31:53.592    tool  current_time                              7 ms  trace 154ea1a0
+15:31:55.975    llm   chat google/gemini-3.7-flash          2,383 ms  345 in / 60 out  $0.000968  trace 154ea1a0
+15:31:55.975  agent chat_turn                             5,428 ms  user cli-user  trace 154ea1a0
+```
+
+Atlas pushes each new span to the watcher through a change stream. On a server without change
+streams (a standalone `mongod`), the watcher checks every second instead.
+
 ## How it's built
 
 | File | Role |
@@ -47,6 +71,7 @@ On first start, the app creates the `llm_spans` collection and its indexes in `M
 | [`runtime.py`](runtime.py) | Wiring: `MongoStore` → `llmtrace.init(capture_content=True)` → `llmtrace.wrap(OpenAI(base_url=OpenRouter))` |
 | [`traces.py`](traces.py) | MongoDB queries behind the Traces and Costs pages |
 | [`app.py`](app.py) / [`cli.py`](cli.py) | Streamlit web app / terminal chat |
+| [`watch.py`](watch.py) | Prints each span as it lands in MongoDB, through a change stream (or by polling every second on a server without one) |
 | [`settings.py`](settings.py) | Reads the repo-root `.env` |
 
 Two OpenRouter details the code handles:
