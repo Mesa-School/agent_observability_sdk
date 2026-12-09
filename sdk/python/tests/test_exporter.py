@@ -98,3 +98,29 @@ def test_prepare_runs_on_the_worker_before_the_store():
     exp.flush(timeout_s=2)
     assert store.spans[0]["prepared"] is True
     exp.shutdown()
+
+
+def test_stats_count_spans_still_waiting_to_be_written():
+    import llmtrace
+
+    store = BlockingStore()
+    llmtrace.init(store=store, project="p", flush_interval_s=0.01)
+    for name in ("a", "b", "c"):
+        with llmtrace.span(name):
+            pass
+    assert store.entered.wait(2)  # the worker is in the middle of a write
+    assert llmtrace.stats()["pending"] == 3
+    store.release()
+    assert llmtrace.flush(timeout_s=2)
+    assert llmtrace.stats()["pending"] == 0
+
+
+def test_dropped_spans_are_not_pending():
+    import llmtrace
+
+    llmtrace.init(store=FailingStore(fail_times=99), project="p", flush_interval_s=0.01, max_retries=0)
+    with llmtrace.span("a"):
+        pass
+    assert llmtrace.flush(timeout_s=2)
+    assert llmtrace.stats()["dropped_failed"] == 1
+    assert llmtrace.stats()["pending"] == 0

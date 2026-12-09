@@ -71,8 +71,19 @@ def turn_footer(turn: dict, key: int) -> None:
                  f"{money(turn['cost_usd'])} · {turn['seconds']:.1f}s")
     if turn["trace_id"] and right.button("Trace →", key=f"trace-{key}", type="tertiary"):
         ss.selected_trace = turn["trace_id"]
-        llmtrace.flush(timeout_s=3)  # make sure the spans are in MongoDB before the page reads them
-        st.switch_page(TRACES)
+        st.switch_page(TRACES)  # no waiting: if the turn is not saved yet, that page says so
+
+
+def saving_note(refresh_button: bool) -> bool:
+    """Say when steps are still on their way to MongoDB, instead of waiting for them."""
+    n = llmtrace.stats().get("pending", 0)
+    if n:
+        left, right = st.columns([4, 1], vertical_alignment="center")
+        left.info(f"{n} step{'s' if n != 1 else ''} still being saved in the background, "
+                  "usually under a second. Press Refresh to see them.")
+        if refresh_button:
+            right.button("Refresh", key="refresh-saving", icon="🔄", width="stretch")
+    return bool(n)
 
 
 def chat_page() -> None:
@@ -159,11 +170,12 @@ def traces_page() -> None:
     scope = left.segmented_control("Show turns from", ["This chat", "This user", "Everyone"],
                                    default="This chat", required=True)
     right.button("Refresh", icon="🔄", width="stretch")
-    llmtrace.flush(timeout_s=2)
+    saving = saving_note(refresh_button=False)
     filters = {"This chat": {"session_id": ss.session_id}, "This user": {"user_id": ss.user_id}}.get(scope, {})
     rows = traces.recent_traces(collection, cfg.project, limit=50, **filters)
     if not rows:
-        st.info("No traces yet. Send a message on the Chat page, or choose **Everyone**.")
+        if not saving:
+            st.info("No traces yet. Send a message on the Chat page, or choose **Everyone**.")
         return
 
     table = pd.DataFrame(rows)
@@ -186,6 +198,8 @@ def traces_page() -> None:
     if event.selection.rows:
         ss.selected_trace = ids[event.selection.rows[0]]
     elif ss.selected_trace not in ids:
+        if saving and ss.selected_trace:
+            return  # the turn picked with "Trace ->" is still on its way; the note above says so
         ss.selected_trace = ids[0]
     row = rows[ids.index(ss.selected_trace)]
     spans = traces.trace_spans(collection, cfg.project, ss.selected_trace)
@@ -199,7 +213,8 @@ def traces_page() -> None:
     m[2].metric("Tool calls", row["tool_calls"])
     m[3].metric("Tokens", f"{row['input_tokens'] + row['output_tokens']:,}")
     m[4].metric("Cost", money(row["cost_usd"]))
-    st.altair_chart(waterfall(spans), width="stretch", height=60 + 34 * len(spans))
+    # about 150 px go to the legend and the x axis; each step needs its own 34 px row
+    st.altair_chart(waterfall(spans), width="stretch", height=150 + 34 * len(spans))
     for s in spans:
         span_details(s)
 
@@ -212,7 +227,7 @@ PERIODS = {"Last hour": dt.timedelta(hours=1), "Last 24 hours": dt.timedelta(day
 def costs_page() -> None:
     st.title("💰 Costs and usage")
     period = st.segmented_control("Period", list(PERIODS), default="Last 24 hours", required=True)
-    llmtrace.flush(timeout_s=2)
+    saving_note(refresh_button=True)
     since = dt.datetime.now(dt.timezone.utc) - PERIODS[period]
     o = traces.overview(collection, cfg.project, since)
 

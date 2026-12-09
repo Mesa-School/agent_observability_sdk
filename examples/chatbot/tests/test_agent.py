@@ -65,3 +65,39 @@ def test_byok_turn_cost_includes_the_upstream_providers_bill(store):
     reply["usage"] |= {"is_byok": True, "cost_details": {"upstream_inference_cost": 0.0011205}}
     turn = Agent(FakeOpenRouter(reply).client(), MODEL).reply(QUESTION, user_id="u", session_id="s")
     assert turn.cost_usd == pytest.approx(0.0011205)
+
+
+class StuckStore:
+    """A database whose writes hang until released."""
+
+    def __init__(self):
+        import threading
+        self.writing, self._release, self.rows = threading.Event(), threading.Event(), []
+
+    def write_spans(self, rows):
+        self.writing.set()
+        self._release.wait(10)
+        self.rows.extend(rows)
+
+
+def test_a_reply_never_waits_for_the_database():
+    import time
+
+    import llmtrace
+
+    db = StuckStore()
+    llmtrace.init(store=db, project="chatbot", flush_interval_s=0.01)
+    turn_replies = [completion(tool_call("calculator", {"expression": "12*7"})), completion(answer("84"))]
+    router = FakeOpenRouter(*turn_replies, *turn_replies)  # two turns
+    agent = Agent(router.client(), MODEL)
+    t0 = time.perf_counter()
+    turn = agent.reply(QUESTION, user_id="u1", session_id="chat-1")
+    assert db.writing.wait(2)  # the background thread is stuck in a write...
+    second = agent.reply(QUESTION, user_id="u1", session_id="chat-1")  # ...and replies still come back
+    elapsed = time.perf_counter() - t0
+    assert (turn.answer, second.answer) == ("84", "84")
+    assert elapsed < 1.0
+    assert llmtrace.stats()["pending"] > 0
+    db._release.set()
+    assert llmtrace.flush(timeout_s=5)
+    assert len(db.rows) == 2 * 4  # every step of both turns arrives once the database recovers

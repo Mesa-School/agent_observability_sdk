@@ -75,9 +75,14 @@ def shutdown(timeout_s: float = 5.0) -> None:
 
 
 def stats() -> dict:
-    """Counters from the exporter: emitted, exported, dropped_* and failed_batches."""
+    """Counters from the exporter: emitted, exported, dropped_*, failed_batches, and pending:
+    spans queued or being written right now. Computed here, so the request path pays nothing."""
     st = _state.get()
-    return {} if st is None else dict(st.exporter.stats)
+    if st is None:
+        return {}
+    s = dict(st.exporter.stats)
+    s["pending"] = max(0, s["emitted"] - s["exported"] - s["dropped_failed"] - s["dropped_shutdown"])
+    return s
 
 
 def wrap(client):

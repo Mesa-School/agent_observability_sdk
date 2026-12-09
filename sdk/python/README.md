@@ -188,7 +188,7 @@ Notes on behaviour:
 
 ```python
 llmtrace.flush(timeout_s=5)  # block until queued spans are written: end of a Lambda/Cloud Run handler, or tests
-llmtrace.stats()             # {'emitted', 'exported', 'dropped_overflow', 'dropped_failed', 'failed_batches', ...}
+llmtrace.stats()             # {'emitted', 'exported', 'pending', 'dropped_overflow', 'dropped_failed', ...}
 llmtrace.shutdown()          # runs automatically at exit
 ```
 
