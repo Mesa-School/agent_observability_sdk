@@ -1,0 +1,15 @@
+# Run from this folder (examples/chatbot/):
+#   python -m venv .venv
+#   .venv\Scripts\python -m pip install -r requirements.txt
+#   .venv\Scripts\python -m streamlit run app.py
+
+-e ../../sdk/python[mongo]  # the llmtrace SDK from this repo, with the MongoDB driver
+openai>=1.40              # OpenRouter speaks the OpenAI API
+streamlit>=1.40           # the chat and trace-viewer web app
+pandas>=2.2,<3            # on this PC, Windows Application Control blocks a compiled file of pandas 3.x
+python-dotenv>=1.0        # reads the repo's .env
+tzdata>=2024.1            # time zones for the clock tool (Windows has none built in)
+
+# tests: .venv\Scripts\python -m pytest
+pytest>=8
+mongomock>=4.1

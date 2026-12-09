@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM tracing SDK plan</title>
+<meta name="claude:search" content="An engineering plan and visual explainer for building a custom, self-hosted LLM and agent tracing SDK that records requests, outputs, token usage and cost without blocking the LLM call. It has an architecture diagram, a sequence diagram of one call, a sample agent trace waterfall, a database-load calculator, a token cost calculator, adapter designs for PostgreSQL, MongoDB, MySQL and ClickHouse, failure handling and build milestones. Similar to a design doc for an observability tool like LangSmith or Langfuse.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono&family=Source+Serif+4:opsz,wght@8..60,600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an engineering design doc read by the team that will build the SDK
+   IDEA a newspaper graphics-desk explainer of a machine with two lanes: what the caller waits for, and what runs behind it
+   PICTURE the whole pipeline drawn large: red request path above, slate background thread below, fanning into four databases
+   COLOUR white, ink #121212, red #e3120b for the request path, slate #2e6f8e for background work, pale #e3ecf0 panels; night #10191e
+   TYPE Source Serif 4 600 for headings and figures, Inter for text, JetBrains Mono for code
+   LAYOUT red tab, headline with key figures to its right, diagram full width; phone: title, diagram drawn vertically, figures */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#10191e);--ink:light-dark(#121212,#e9eef1);--mute:light-dark(#4b5761,#a4b3bd);--panel:light-dark(#e3ecf0,#172530);--rule:light-dark(#cbd5db,#2b3b45);--red:light-dark(#e3120b,#ff5d50);--slate:light-dark(#2e6f8e,#82bddb);--card:light-dark(#ffffff,#132029);--redt:color-mix(in srgb,var(--red) 7%,var(--bg));--slatet:color-mix(in srgb,var(--slate) 10%,var(--bg))}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,60px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.alt{background:var(--panel)}
+h1,h2,h3{font-family:"Source Serif 4",Georgia,serif;font-weight:600;letter-spacing:-.02em;line-height:1.05;text-wrap:balance;margin:0}
+h1{font-size:clamp(32px,4.6vw,52px)}
+h2{font-size:clamp(26px,3vw,36px);margin-bottom:14px;max-width:24em}
+h3{font-size:20px;line-height:1.2;margin:0 0 8px}
+p{margin:0 0 12px;max-width:70ch}
+a{color:inherit;text-decoration-color:color-mix(in srgb,currentColor 40%,transparent);text-underline-offset:3px}
+a:hover{color:var(--red)}
+.small,.note{font-size:14px;color:var(--mute)}
+.tab{display:inline-block;background:#e3120b;color:#fff;font-weight:600;font-size:14px;padding:6px 12px;margin-bottom:18px}
+.hero{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);grid-template-areas:"head figs" "pic pic";gap:28px 48px;align-items:end}
+.head{grid-area:head}
+.figs{grid-area:figs;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:2px solid var(--ink)}
+.pic{grid-area:pic;margin:0}
+.lede{font-size:18px;color:var(--mute);margin-top:16px}
+.figs div{padding:12px 14px 12px 0;border-bottom:1px solid var(--rule)}
+.figs b{display:block;font:600 clamp(28px,3vw,36px)/1.1 "Source Serif 4",Georgia,serif}
+.figs span{font-size:14px;color:var(--mute);display:block}
+#arch{min-height:450px}
+#arch svg{display:block}
+figcaption{font-size:14px;color:var(--mute);margin-top:10px;max-width:90ch}
+.nav{display:flex;gap:4px 22px;overflow-x:auto;padding:0 max(5vw,16px);border-block:1px solid var(--rule);background:var(--bg);font-size:14px;white-space:nowrap}
+.nav a{flex:none;text-decoration:none;padding:12px 0;line-height:20px}
+@media(min-width:900px){.nav{position:sticky;top:0;z-index:5}}
+svg text{fill:var(--ink);font:13px Inter,system-ui,sans-serif}
+.nt{font-weight:600;font-size:14px}
+.ns{font-size:12px;fill:var(--mute)}
+.ns2{font-size:12px}
+.el{font-size:12px;fill:var(--mute);paint-order:stroke;stroke-width:4px;stroke-linejoin:round}
+.bl{font-weight:600;font-size:13px}
+.h-r{stroke:var(--redt)}
+.h-s{stroke:var(--slatet)}
+.h-b{stroke:var(--bg)}
+.e{fill:none;stroke-width:1.6}
+.s-ink{stroke:var(--mute)}
+.s-red{stroke:var(--red)}
+.s-slate{stroke:var(--slate)}
+.f-ink{fill:var(--mute)}
+.f-red{fill:var(--red)}
+.f-slate{fill:var(--slate)}
+.b-r{fill:var(--redt)}
+.b-s{fill:var(--slatet)}
+.nd{fill:var(--card);stroke-width:1.6}
+.k-r{stroke:var(--red)}
+.k-s{stroke:var(--slate)}
+.k-n{stroke:var(--mute)}
+.cy{fill:var(--card);stroke:var(--slate);stroke-width:1.6}
+.cyt{fill:none;stroke:var(--slate);stroke-width:1.6}
+.ll{stroke:var(--rule);stroke-width:1.4;stroke-dasharray:4 4}
+.dv{stroke:var(--slate);stroke-width:1.2;stroke-dasharray:2 4}
+.act-r{fill:color-mix(in srgb,var(--red) 22%,var(--card))}
+.act-s{fill:color-mix(in srgb,var(--slate) 28%,var(--card))}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px 48px;align-items:start}
+.cols.w{grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr)}
+@media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr);grid-template-areas:"head" "pic" "figs"}.cols,.cols.w{grid-template-columns:minmax(0,1fr)}}
+.duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin-top:20px}
+.duo svg{width:100%;height:auto;display:block;margin:6px 0}
+.duo h3{font-size:18px}
+@media(max-width:520px){.duo{grid-template-columns:minmax(0,1fr)}}
+.calc{background:var(--card);border:1px solid var(--rule);padding:20px}
+.rg{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 12px;margin:4px 0;font-size:15px}
+.rg output{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rg input{grid-column:1/-1;width:100%;height:36px;accent-color:var(--red);margin:0}
+.res{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:16px 0 6px;padding-top:14px;border-top:2px solid var(--ink)}
+.res b{font:600 clamp(40px,6vw,56px)/1 "Source Serif 4",Georgia,serif;color:var(--red);white-space:nowrap}
+.res span{font-size:15px;color:var(--mute)}
+.br{display:grid;grid-template-columns:7.5em minmax(0,1fr) 6.5em;gap:10px;align-items:center;margin:8px 0;font-size:14px}
+.trk{height:14px;background:color-mix(in srgb,var(--ink) 8%,transparent)}
+.trk i{display:block;height:100%;background:var(--red)}
+.trk i.sl{background:var(--slate)}
+.v,.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:10px 14px 10px 0;border-bottom:1px solid var(--rule)}
+th{font-weight:600;border-bottom:2px solid var(--ink);font-size:14px}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mini{margin-top:12px;font-size:14px}
+code{font:14px/1.5 "JetBrains Mono",ui-monospace,monospace;overflow-wrap:anywhere}
+pre{background:var(--card);border:1px solid var(--rule);padding:14px 16px;margin:0;overflow-x:auto;max-height:520px}
+pre code{overflow-wrap:normal;white-space:pre;font-size:13px}
+.codehead{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:8px;font-size:14px;color:var(--mute)}
+button{font:500 15px Inter,system-ui,sans-serif;min-height:44px;padding:0 16px;border:1px solid var(--ink);background:var(--card);color:var(--ink);cursor:pointer;border-radius:2px}
+button:hover{background:var(--panel)}
+button[aria-selected=true]{background:var(--ink);color:var(--bg)}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.tabbar{display:flex;flex-wrap:wrap;gap:6px}
+.copy{min-height:40px;padding:0 12px;font-size:14px}
+input[type=number]{font:16px Inter,system-ui,sans-serif;width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--mute);background:var(--bg);color:var(--ink);margin-top:4px;border-radius:2px}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:12px;margin:12px 0}
+.grid3 label{font-size:14px;color:var(--mute)}
+fieldset{border:0;padding:0;margin:0}
+legend{font-size:14px;color:var(--mute);margin-bottom:4px;padding:0}
+.seg label{display:flex;gap:10px;align-items:center;min-height:40px;font-size:15px}
+.seg input{width:20px;height:20px;accent-color:var(--red);margin:0;flex:none}
+.presets{display:flex;flex-wrap:wrap;gap:8px}
+.sum{font-size:14px;color:var(--mute)}
+.warn{color:var(--red);font-weight:600}
+.rules{list-style:none;padding:0;margin:20px 0 0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 40px}
+.rules li{border-top:1px solid var(--rule);padding:12px 0 14px}
+.rules b{display:block;margin-bottom:2px}
+@media(max-width:700px){.rules{grid-template-columns:minmax(0,1fr)}}
+.wf{border-top:2px solid var(--ink);margin-top:8px}
+.wr{display:grid;grid-template-columns:minmax(11em,1.2fr) 7.5em 8.5em 5.5em 5em minmax(0,2.2fr);gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--rule);font-size:15px}
+.wh{font-size:13px;color:var(--mute);font-weight:600}
+.wx{display:contents}
+.wn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip{display:inline-block;font-size:12px;line-height:1;padding:3px 6px;margin-right:8px;border:1px solid currentColor;border-radius:2px;vertical-align:1px}
+.chip.c-agent{color:var(--ink)}
+.chip.c-llm{color:var(--red)}
+.chip.c-tool{color:var(--slate)}
+.chip.c-span{color:var(--mute)}
+.tl{position:relative;height:18px;background:color-mix(in srgb,var(--ink) 5%,transparent)}
+.tl i{position:absolute;top:3px;bottom:3px;background:var(--slate)}
+.tl i.c-llm{background:var(--red)}
+.tl i.c-agent{background:color-mix(in srgb,var(--ink) 38%,transparent)}
+.tl i.c-span{background:color-mix(in srgb,var(--slate) 55%,transparent)}
+.tl b{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}
+@media(max-width:760px){.wr{grid-template-columns:minmax(0,1fr) auto;gap:4px 12px}.wh{display:none}.wn{grid-row:1;grid-column:1}.wd{grid-row:1;grid-column:2}.wx{display:flex;flex-wrap:wrap;gap:4px 16px;grid-row:2;grid-column:1/-1;font-size:13px;color:var(--mute)}.wx span:empty{display:none}.tl{grid-row:3;grid-column:1/-1}}
+.fields{margin:0;display:grid;grid-template-columns:8.5em minmax(0,1fr);border-top:2px solid var(--ink)}
+.fields dt,.fields dd{margin:0;padding:10px 0;border-bottom:1px solid var(--rule)}
+.fields dt{font-weight:600;padding-right:12px}
+.fields dd{font-size:15px}
+.stages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;border-top:2px solid var(--ink)}
+.stages>div{padding:16px 20px 8px 0}
+.stages>div+div{border-left:1px solid var(--rule);padding-left:20px}
+.stages svg{width:100%;height:auto;display:block;margin:4px 0 12px;max-width:420px}
+.stages dl{margin:0;font-size:15px}
+.stages dt{font-weight:600;margin-top:8px}
+.stages dd{margin:0}
+.ms{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:2px solid var(--ink)}
+.ms>div{padding:16px 18px 10px 0}
+.ms>div+div{border-left:1px solid var(--rule);padding-left:18px}
+.ms ul{margin:0 0 10px;padding-left:18px;font-size:15px}
+.ms li{margin-bottom:4px}
+.done{font-size:14px;border-top:1px solid var(--rule);padding-top:8px}
+.done b{color:var(--red)}
+@media(max-width:1000px){.ms{grid-template-columns:repeat(2,minmax(0,1fr))}.ms>div:nth-child(3){border-left:0;padding-left:0}}
+@media(max-width:800px){.stages{grid-template-columns:minmax(0,1fr)}.stages>div+div{border-left:0;padding-left:0;border-top:1px solid var(--rule)}}
+@media(max-width:600px){.ms{grid-template-columns:minmax(0,1fr)}.ms>div+div{border-left:0;padding-left:0;border-top:1px solid var(--rule)}}
+.src{columns:2 22em;column-gap:40px;padding-left:18px;font-size:14px}
+.src li{margin-bottom:6px;break-inside:avoid}
+pre,.scroll{overflow-x:auto}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600}.stack td:empty{display:none}.br{grid-template-columns:6em minmax(0,1fr) 5.5em}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band">
+ <div class="wrap hero">
+  <div class="head">
+   <span class="tab">Build plan</span>
+   <h1>Trace every LLM call without adding a single blocking write</h1>
+   <p class="lede">The request path only drops a span record into memory. A background thread batches those records and bulk-inserts them into a database you already run: PostgreSQL, MongoDB, MySQL or ClickHouse. No LangSmith, no Langfuse, and no extra API call per request.</p>
+  </div>
+  <div class="figs">
+   <div><b>0</b><span>network calls or DB writes added to the request path</span></div>
+   <div><b>1</b><span>bulk insert per 512 spans or 5 s (OpenTelemetry defaults)</span></div>
+   <div><b>2,048</b><span>spans held in the queue; when it's full, spans are dropped and the app never waits</span></div>
+   <div><b>3×</b><span>cost overstatement when cached tokens are priced as normal input</span></div>
+  </div>
+  <figure class="pic">
+   <div id="arch" role="img" aria-label="Architecture: your app calls a tracing wrapper, which calls the LLM provider and returns the result. The wrapper's only extra step is appending a span to an in-memory queue. A background worker drains the queue in batches and bulk-writes them to PostgreSQL, MongoDB, MySQL or ClickHouse, which dashboards read."></div>
+   <figcaption>Everything in red is what your caller waits for; everything in slate runs on a background thread. The only extra step on the request path is the dashed red hop, which appends one span to memory. The provider can be OpenAI, Anthropic, Gemini or any HTTP API.</figcaption>
+  </figure>
+ </div>
+</header>
+
+<nav class="nav" aria-label="Sections">
+ <a href="#load">Load</a><a href="#call">One call</a><a href="#trace">Agent trace</a><a href="#record">Span record</a><a href="#cost">Cost</a><a href="#storage">Storage</a><a href="#risks">Failure modes</a><a href="#scale">Scaling</a><a href="#plan">Build plan</a><a href="#sources">Sources</a>
+</nav>
+
+<section id="load" class="band alt">
+ <div class="wrap">
+  <h2>Your load worry is right for per-call writes, and wrong for batching</h2>
+  <div class="cols">
+   <div>
+    <p>If each LLM call also waits for a DB insert or a logging API, the caller waits for that round trip and the database takes one write per call. Langfuse's first Postgres ingestion pipeline worked this way and hit ingestion latency of about 50 seconds during bursts. Batching changes both numbers: the caller only pays for a memory append, and each process makes one write per batch.</p>
+    <div class="duo">
+     <div>
+      <h3>Write per call</h3>
+      <div id="m-naive"></div>
+      <p class="small">5 calls, 5 writes. Each caller also waits for a DB round trip if the write is awaited.</p>
+     </div>
+     <div>
+      <h3>Batched in the background</h3>
+      <div id="m-batch"></div>
+      <p class="small">5 calls, 5 memory appends, 1 bulk write later. Callers return as soon as the LLM does.</p>
+     </div>
+    </div>
+    <p class="small" style="margin-top:16px">Langfuse's own test found no measurable difference: median 0.507 s without tracing and 0.436 s with it, against LLM calls of 0.29–1.79 s. Langfuse ran the test itself, on an older SDK. Run the same on/off comparison against your own build.</p>
+   </div>
+   <div class="calc" id="calc">
+    <h3>Writes your database receives</h3>
+    <label class="rg" for="rate"><span>LLM calls per second, all replicas</span><output id="o-rate"></output><input id="rate" type="range" min="0" max="10" step="1" value="5"></label>
+    <label class="rg" for="procs"><span>App processes exporting</span><output id="o-procs"></output><input id="procs" type="range" min="0" max="6" step="1" value="2"></label>
+    <label class="rg" for="intv"><span>Flush interval</span><output id="o-intv"></output><input id="intv" type="range" min="1" max="10" step="1" value="5"></label>
+    <label class="rg" for="rtt"><span>DB write round trip</span><output id="o-rtt"></output><input id="rtt" type="range" min="1" max="100" step="1" value="15"></label>
+    <div class="res"><b id="ratio">–</b><span id="ratio-l">fewer database writes with batching</span></div>
+    <div class="br"><span>Write per call</span><div class="trk"><i id="bn" style="width:100%"></i></div><span class="v" id="vn"></span></div>
+    <div class="br"><span>Batched</span><div class="trk"><i id="bb" class="sl"></i></div><span class="v" id="vb"></span></div>
+    <table class="mini">
+     <thead><tr><th></th><th class="n">Per call</th><th class="n">Batched</th></tr></thead>
+     <tbody>
+      <tr><td>Writes per day</td><td class="n" id="dn"></td><td class="n" id="db"></td></tr>
+      <tr><td>Spans per write</td><td class="n">1</td><td class="n" id="spb"></td></tr>
+      <tr><td>Added to each call</td><td class="n" id="ln"></td><td class="n">memory append</td></tr>
+     </tbody>
+    </table>
+    <p class="note" style="margin-top:10px">This uses the OpenTelemetry batch processor model: each process writes when 512 spans are waiting, or when the interval passes and at least one span is waiting.</p>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section id="call" class="band">
+ <div class="wrap">
+  <h2>The caller gets its result before anything touches the database</h2>
+  <figure style="margin:0">
+   <div class="scroll"><div id="seq" role="img" aria-label="Sequence of one LLM call: your code calls the wrapper, the wrapper starts a span and calls the LLM API, passes streamed chunks straight back, receives the last chunk with usage, appends the span to the queue and returns. Later, the worker takes a batch from the queue, masks, prices and encodes it, then bulk-inserts it into the database."></div></div>
+   <figcaption>Streamed chunks reach your code as soon as they arrive and are never held back. The span closes in a <code>finally</code> block, so a stream that is abandoned or fails is still recorded. Later, the worker writes with the database's bulk path (COPY for PostgreSQL, insertMany for MongoDB), keyed on <code>span_id</code>, so a batch that is retried never inserts a span twice.</figcaption>
+  </figure>
+  <ul class="rules">
+   <li><b>Wrap the client explicitly by default</b>Trace one client instance, as LangSmith's <code>wrap_openai</code> does. Offer global patching only as an opt-in, because bundlers such as Next.js can bypass import hooks.</li>
+   <li><b>Patch at the resource method</b>Wrap <code>Completions.create</code> or <code>Messages.create</code>, so one span covers the SDK's internal retries, which default to two for OpenAI.</li>
+   <li><b>Proxy streams, never buffer them</b>Pass each chunk through, collect the deltas on the side, record the time of the first content chunk as TTFT, and close the span in <code>finally</code>.</li>
+   <li><b>Expect missing usage</b>OpenAI Chat streams report usage only with <code>stream_options.include_usage</code>, and that final chunk can be lost. Anthropic's <code>message_delta</code> usage is cumulative. When usage is missing, record the cost as unknown.</li>
+   <li><b>Never record a call twice</b>Put a suppress flag in the context: the outer wrapper sets it and inner wrappers check it, so a call that is wrapped, patched and also traced by a framework produces one span.</li>
+   <li><b>Use framework hooks</b>The OpenAI Agents SDK has a <code>TracingProcessor</code> and the Vercel AI SDK has a <code>Telemetry</code> interface. Plug into those instead of patching their internals.</li>
+  </ul>
+ </div>
+</section>
+
+<section id="trace" class="band alt">
+ <div class="wrap">
+  <h2>Agent steps nest through one context slot</h2>
+  <div class="wf" id="wf"></div>
+  <p class="note" style="margin-top:10px">This is a sample trace. Costs are computed from the gpt-6.2-sol rate card: $2.00 input, $0.10 cached, $10.00 output per 1M tokens. The answer call reused 1,024 cached prompt tokens. A black tick on a bar marks the first token.</p>
+  <div class="cols" style="margin-top:20px">
+   <div>
+    <h3>How nesting works</h3>
+    <p>Hold the current span in a <code>ContextVar</code> (Python) or <code>AsyncLocalStorage</code> (Node). A new span reads its parent from that slot, so children started by <code>asyncio.gather</code> or <code>Promise.all</code> attach to the right parent. Thread pools don't inherit the context, so wrap submitted work in <code>copy_context().run</code>. Store the parent as a weak reference, as LangSmith does, so asyncio can't keep it alive and leak memory.</p>
+   </div>
+   <div>
+    <h3>IDs worth copying</h3>
+    <p>Use UUIDv7 span ids so they sort by time. LangSmith also stores a <code>dotted_order</code> string made of start-time and id segments, so one <code>ORDER BY</code> returns a whole trace as a tree with no recursive join. Name spans with OpenTelemetry's GenAI names: <code>invoke_agent</code>, then <code>chat</code>, then <code>execute_tool</code>.</p>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section id="record" class="band">
+ <div class="wrap">
+  <h2>Write each span once, when it ends, with trace fields copied onto it</h2>
+  <div class="cols w">
+   <div>
+    <dl class="fields">
+     <dt>Identity</dt><dd><code>project_id</code>, <code>trace_id</code>, <code>span_id</code>, <code>parent_span_id</code>, type, name</dd>
+     <dt>Timing</dt><dd>Start, end and first-token times</dd>
+     <dt>Model</dt><dd>Provider, requested and returned model, parameters, finish reason</dd>
+     <dt>Usage</dt><dd>Uncached input, cache read, cache write, output, reasoning, plus <code>usage_raw</code> exactly as the provider returned it</dd>
+     <dt>Cost</dt><dd><code>cost_usd</code> as NUMERIC rather than float, <code>cost_source</code>, <code>price_table_version</code></dd>
+     <dt>Outcome</dt><dd>Status and error</dd>
+     <dt>Context</dt><dd>User, session, tags, environment and release, copied onto every span</dd>
+     <dt>Content</dt><dd>Input and output as JSON, masked and truncated, or a reference to object storage for large payloads. Off by default.</dd>
+    </dl>
+    <p style="margin-top:16px">Langfuse switched to write-once observations with trace attributes copied onto every row, and initial table loads went from seconds to tens of milliseconds. Never update a span row. Compute trace totals at query time.</p>
+   </div>
+   <div class="tabs">
+    <div class="tabbar" role="tablist"><button role="tab" data-tab="pg" aria-selected="true">PostgreSQL</button><button role="tab" data-tab="mg" aria-selected="false">MongoDB</button><button role="tab" data-tab="q" aria-selected="false">Dashboard queries</button></div>
+    <div data-panel="pg"><div class="codehead"><span>spans table, indexes, writer role</span><button class="copy" data-copy="code-pg">Copy</button></div>
+<pre><code id="code-pg">CREATE TABLE spans (
+  project_id          text         NOT NULL,
+  trace_id            uuid         NOT NULL,
+  span_id             uuid         NOT NULL,
+  parent_span_id      uuid,
+  type                text         NOT NULL,  -- agent | llm | tool | span
+  name                text         NOT NULL,
+  start_time          timestamptz  NOT NULL,
+  end_time            timestamptz  NOT NULL,
+  first_token_at      timestamptz,
+  status              text         NOT NULL,  -- ok | error
+  error               text,
+  provider            text,
+  model               text,
+  input_tokens        integer,                -- uncached input only
+  cache_read_tokens   integer,
+  cache_write_tokens  integer,
+  output_tokens       integer,
+  reasoning_tokens    integer,
+  cost_usd            numeric(18,10),
+  cost_source         text,                   -- computed | reported | unpriced
+  price_table_version text,
+  user_id             text,
+  session_id          text,
+  tags                text[],
+  input               jsonb,                  -- NULL when content capture is off
+  output              jsonb,
+  input_ref           text,                   -- object-storage key for big payloads
+  output_ref          text,
+  usage_raw           jsonb,                  -- provider usage, untouched
+  attributes          jsonb,
+  PRIMARY KEY (project_id, span_id)
+);
+CREATE INDEX spans_trace   ON spans (project_id, trace_id);
+CREATE INDEX spans_time    ON spans (project_id, start_time DESC);
+CREATE INDEX spans_user    ON spans (project_id, user_id, start_time DESC);
+CREATE INDEX spans_session ON spans (project_id, session_id, start_time DESC);
+
+-- the SDK writes as an insert-only role with a short timeout
+CREATE ROLE tracer LOGIN;
+GRANT INSERT ON spans TO tracer;
+ALTER ROLE tracer SET statement_timeout = '5s';</code></pre></div>
+    <div data-panel="mg" hidden><div class="codehead"><span>one document per span, _id = span_id</span><button class="copy" data-copy="code-mg">Copy</button></div>
+<pre><code id="code-mg">// spans collection (not embedded in a trace document: 16 MiB limit)
+{
+  _id: "0193f2a4-7c1e-7b2a-9d40-5f1c2e8a9b10",          // span_id
+  project_id: "support",
+  trace_id: "0193f2a4-7b90-7c44-8e21-2a6d3f4b5c01",
+  parent_span_id: "0193f2a4-7b91-7f00-a1b2-c3d4e5f60718",
+  type: "llm", name: "answer",
+  start_time: ISODate("2026-12-08T10:14:03.960Z"),
+  end_time: ISODate("2026-12-08T10:14:06.280Z"),
+  first_token_at: ISODate("2026-12-08T10:14:04.410Z"),
+  provider: "openai", model: "gpt-6.2-sol",
+  usage: { input: 2376, cache_read: 1024, cache_write: 0, output: 420, reasoning: 0 },
+  usage_raw: { prompt_tokens: 3400, completion_tokens: 420,
+               prompt_tokens_details: { cached_tokens: 1024 } },
+  cost_usd: Decimal128("0.0090544"), cost_source: "computed",
+  price_table_version: "2026-12-01",
+  status: "ok", user_id: "u_4821", session_id: "s_77f0", tags: ["prod"],
+  input: null, output: null                               // content capture off
+}
+
+db.spans.createIndex({ project_id: 1, trace_id: 1 })
+db.spans.createIndex({ project_id: 1, start_time: -1 })
+db.spans.createIndex({ project_id: 1, user_id: 1, start_time: -1 })
+db.spans.createIndex({ end_time: 1 }, { expireAfterSeconds: 60 * 60 * 24 * 90 })  // 90-day TTL</code></pre></div>
+    <div data-panel="q" hidden><div class="codehead"><span>PostgreSQL</span><button class="copy" data-copy="code-q">Copy</button></div>
+<pre><code id="code-q">-- cost and tokens per day per model, last 30 days
+SELECT date_trunc('day', start_time) AS day, model,
+       sum(cost_usd)                              AS cost_usd,
+       sum(input_tokens + cache_read_tokens)      AS input_tokens,
+       sum(output_tokens)                         AS output_tokens
+FROM spans
+WHERE project_id = $1 AND type = 'llm'
+  AND start_time &gt;= now() - interval '30 days'
+GROUP BY 1, 2
+ORDER BY 1, 3 DESC;
+
+-- p95 latency and error rate per model, last 24 hours
+SELECT model,
+       percentile_cont(0.95) WITHIN GROUP (ORDER BY end_time - start_time) AS p95,
+       avg((status = 'error')::int)                                       AS error_rate
+FROM spans
+WHERE project_id = $1 AND type = 'llm'
+  AND start_time &gt;= now() - interval '1 day'
+GROUP BY model;
+
+-- most expensive users this month
+SELECT user_id, sum(cost_usd) AS cost_usd, count(*) AS llm_calls
+FROM spans
+WHERE project_id = $1 AND type = 'llm'
+  AND start_time &gt;= date_trunc('month', now())
+GROUP BY user_id
+ORDER BY cost_usd DESC
+LIMIT 20;</code></pre></div>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section id="cost" class="band alt">
+ <div class="wrap">
+  <h2>Price normalized token buckets, not raw provider fields</h2>
+  <div class="cols">
+   <div>
+    <p>OpenAI and Gemini include cached tokens in their input count, and Anthropic leaves them out. A calculator that treats these fields as interchangeable is wrong for at least one provider. Store the raw usage as returned, and also four buckets that don't overlap:</p>
+    <div class="scroll">
+    <table class="stack">
+     <thead><tr><th>Bucket</th><th>OpenAI Chat</th><th>Anthropic</th><th>Gemini</th></tr></thead>
+     <tbody>
+      <tr><td>Uncached input</td><td><code>prompt_tokens − cached_tokens</code></td><td><code>input_tokens</code></td><td><code>promptTokenCount − cachedContentTokenCount</code></td></tr>
+      <tr><td>Cache read</td><td><code>prompt_tokens_details.cached_tokens</code></td><td><code>cache_read_input_tokens</code></td><td><code>cachedContentTokenCount</code></td></tr>
+      <tr><td>Cache write</td><td><code>prompt_tokens_details.cache_write_tokens</code></td><td><code>cache_creation</code> 5 m / 1 h</td><td>none; explicit caches are billed as hourly storage</td></tr>
+      <tr><td>Billable output</td><td><code>completion_tokens</code>, includes reasoning</td><td><code>output_tokens</code></td><td><code>candidatesTokenCount + thoughtsTokenCount</code></td></tr>
+     </tbody>
+    </table>
+    </div>
+    <p class="note" style="margin-top:10px">Two cells are inferred rather than documented: whether OpenAI's <code>cache_write_tokens</code> is part of <code>prompt_tokens</code>, and how Gemini bills thinking tokens. Check both against your invoice. The OpenAI Responses API uses <code>input_tokens</code> and <code>output_tokens</code>, with the same nesting rules.</p>
+   </div>
+   <div class="calc">
+    <h3>Cost of one call</h3>
+    <fieldset class="seg"><legend>How the provider reports input</legend>
+     <label><input type="radio" name="mode" id="m-incl" checked> Input includes cached (OpenAI, Gemini)</label>
+     <label><input type="radio" name="mode" id="m-excl"> Input excludes cached (Anthropic)</label>
+    </fieldset>
+    <div class="grid3">
+     <label for="c-in">Input tokens reported<input id="c-in" type="number" min="0" step="1" inputmode="numeric" value="60000"></label>
+     <label for="c-cr">Cache-read tokens<input id="c-cr" type="number" min="0" step="1" inputmode="numeric" value="50000"></label>
+     <label for="c-out">Output tokens<input id="c-out" type="number" min="0" step="1" inputmode="numeric" value="2000"></label>
+     <label for="p-in">Input $ per 1M<input id="p-in" type="number" min="0" step="0.01" inputmode="decimal" value="2"></label>
+     <label for="p-cr">Cached $ per 1M<input id="p-cr" type="number" min="0" step="0.01" inputmode="decimal" value="0.1"></label>
+     <label for="p-out">Output $ per 1M<input id="p-out" type="number" min="0" step="0.01" inputmode="decimal" value="10"></label>
+    </div>
+    <div class="presets"><button type="button" data-preset="0">OpenAI example</button><button type="button" data-preset="1">Same call, Anthropic fields</button></div>
+    <div class="res"><b id="c-right">–</b><span>correct cost of this call</span></div>
+    <p class="sum" id="c-sum"></p>
+    <p id="c-naive" style="margin:0"></p>
+   </div>
+  </div>
+  <h3 style="margin-top:32px">What a 2026 price table has to hold</h3>
+  <div class="cols">
+   <div class="scroll">
+    <table class="stack">
+     <thead><tr><th>Provider</th><th>What changes the price</th></tr></thead>
+     <tbody>
+      <tr><td>Anthropic</td><td>Cache writes cost 1.25× base input for 5 minutes and 2× for 1 hour. Cache hits cost 0.1×, or 0.05× on Claude Opus 5.5 and Sonnet 5.5. Batch is 50% off and US-only inference adds 10%. Claude Haiku 5.5 charges more above 100K prompt tokens. Claude 4.7+ produces about 30% more tokens for the same text.</td></tr>
+      <tr><td>OpenAI</td><td>Separate rates above 272K prompt tokens. Fast mode costs about 2× (2.5× on gpt-5.5). Ultrafast is 3× until 28 February 2027, then 6×. Regional processing adds 10%, and web search costs $10 per 1,000 calls.</td></tr>
+      <tr><td>Gemini</td><td>Gemini 3.1 Pro has a separate price above 200K prompt tokens. Gemini 3.6 Flash doubles in price on 1 January 2027.</td></tr>
+     </tbody>
+    </table>
+   </div>
+   <div>
+    <div class="codehead" style="margin-top:0"><span>One entry: explicit prices per tier, no multipliers</span><button class="copy" data-copy="code-price">Copy</button></div>
+<pre><code id="code-price">{
+  "version": "2026-12-01",
+  "models": [{
+    "id": "gpt-6.2-sol",
+    "provider": "openai",
+    "match": "^(openai/)?gpt-6\\.2-sol(-\\d{4}-\\d{2}-\\d{2})?$",
+    "effective_from": "2026-12-01",
+    "usd_per_million": { "input": 2.00, "cache_read": 0.10, "output": 10.00 },
+    "service_tiers": {
+      "batch": { "input": 1.00, "cache_read": 0.05, "output": 5.00 }
+    },
+    "per_request_usd": { "web_search": 0.01 }
+  }]
+}</code></pre>
+    <p class="small" style="margin-top:10px">Load the table at runtime instead of bundling it, and stamp every span with its version. Use a provider-reported cost first, such as OpenRouter's <code>usage.cost</code>. Give an unknown model <code>cost = null</code> and <code>unpriced</code>, and alert on it. Never estimate tokens with a local tokenizer.</p>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section id="storage" class="band">
+ <div class="wrap">
+  <h2>One adapter interface, and one bulk write path per database</h2>
+  <div class="cols w">
+   <div>
+    <p>OpenTelemetry's <code>SpanExporter</code> returns only success or failure, with no hint about retrying, and no maintained exporter writes spans into PostgreSQL or MongoDB. You'll write this layer yourself. Keep it to four methods. Each adapter must be safe to retry, keyed on <code>span_id</code>, and use the database's fastest bulk path.</p>
+    <div class="tabs">
+     <div class="tabbar" role="tablist"><button role="tab" data-tab="if" aria-selected="true">Interface</button><button role="tab" data-tab="pgw" aria-selected="false">PostgreSQL</button><button role="tab" data-tab="mgw" aria-selected="false">MongoDB</button></div>
+     <div data-panel="if"><div class="codehead"><span>Python, the TypeScript version has the same shape</span><button class="copy" data-copy="code-if">Copy</button></div>
+<pre><code id="code-if">from typing import Protocol, Sequence
+
+class TraceStore(Protocol):
+    def setup(self) -&gt; None: ...          # check the schema version; DDL runs in a separate migrate step
+    def write_spans(self, spans: Sequence[dict]) -&gt; None: ...  # batched, idempotent on span_id
+    def flush(self, timeout_s: float = 5.0) -&gt; bool: ...
+    def shutdown(self) -&gt; None: ...</code></pre></div>
+     <div data-panel="pgw" hidden><div class="codehead"><span>psycopg 3: COPY into staging, then merge</span><button class="copy" data-copy="code-pgw">Copy</button></div>
+<pre><code id="code-pgw">from psycopg.types.json import Jsonb
+
+class PostgresStore:
+    COLS = ("project_id", "trace_id", "span_id", "parent_span_id", "type", "name",
+            "start_time", "end_time", "status", "model", "input_tokens",
+            "cache_read_tokens", "output_tokens", "cost_usd", "user_id", "usage_raw")
+
+    def __init__(self, pool):            # psycopg_pool.ConnectionPool(max_size=2)
+        self.pool = pool
+
+    def write_spans(self, spans):
+        with self.pool.connection() as conn, conn.cursor() as cur:
+            cur.execute("CREATE TEMP TABLE IF NOT EXISTS spans_stage "
+                        "(LIKE spans INCLUDING DEFAULTS) ON COMMIT DELETE ROWS")
+            with cur.copy(f"COPY spans_stage ({', '.join(self.COLS)}) FROM STDIN") as cp:
+                for s in spans:
+                    cp.write_row([Jsonb(v) if isinstance(v, (dict, list)) else v
+                                  for v in (s.get(c) for c in self.COLS)])
+            # a retried batch becomes a no-op
+            cur.execute("INSERT INTO spans SELECT * FROM spans_stage ON CONFLICT DO NOTHING")</code></pre></div>
+     <div data-panel="mgw" hidden><div class="codehead"><span>PyMongo: unordered insert, duplicates ignored</span><button class="copy" data-copy="code-mgw">Copy</button></div>
+<pre><code id="code-mgw">from pymongo.errors import BulkWriteError
+
+class MongoStore:
+    def __init__(self, client, db="tracing"):
+        self.spans = client[db]["spans"]
+
+    def write_spans(self, spans):
+        docs = [{"_id": s["span_id"], **s} for s in spans]
+        try:
+            self.spans.insert_many(docs, ordered=False)   # keeps going past duplicate keys
+        except BulkWriteError as e:                       # code 11000 = already written
+            if any(err["code"] != 11000 for err in e.details["writeErrors"]):
+                raise</code></pre></div>
+    </div>
+   </div>
+   <div>
+    <div class="scroll">
+    <table class="stack">
+     <thead><tr><th>Database</th><th>Bulk path</th><th>Duplicates</th><th>Retention</th><th>Watch out for</th></tr></thead>
+     <tbody>
+      <tr><td>PostgreSQL</td><td>Binary COPY into a temp table, then <code>ON CONFLICT DO NOTHING</code></td><td><code>span_id</code> key</td><td>Drop whole time partitions, or a TimescaleDB retention policy</td><td>GIN indexes slow inserts. Row storage is slow for big scans.</td></tr>
+      <tr><td>MySQL</td><td>Multi-row <code>INSERT IGNORE</code></td><td>Unique <code>span_id</code></td><td>Partitions or scheduled deletes</td><td>JSON columns can be indexed only through generated columns</td></tr>
+      <tr><td>MongoDB</td><td><code>insertMany</code>, <code>ordered:false</code></td><td><code>_id = span_id</code></td><td>TTL index, or drop monthly collections</td><td>Keep spans in their own collection. Time-series collections suit derived metrics only.</td></tr>
+      <tr><td>ClickHouse</td><td>Large batches with <code>async_insert</code></td><td>Write once; ReplacingMergeTree as a fallback</td><td><code>PARTITION BY</code> + <code>TTL</code>, <code>ttl_only_drop_parts</code></td><td>Updates and deletes are expensive mutations</td></tr>
+     </tbody>
+    </table>
+    </div>
+    <ul class="rules" style="grid-template-columns:minmax(0,1fr)">
+     <li><b>Ship migrations, don't run them on start</b>Run versioned DDL through a separate migrate command with admin credentials. If the schema version doesn't match at startup, turn tracing off and log a warning. Never crash the host app.</li>
+     <li><b>Give the writer as little as possible</b>Use an insert-only role, a short statement timeout and a pool of 2–4 connections. asyncpg's default of 10 connections, multiplied by every replica, is too many for a background writer.</li>
+     <li><b>Lead every key with <code>project_id</code></b>One schema can then serve several apps or tenants. Copy user and session onto every span so dashboards never join.</li>
+     <li><b>Use current drivers</b>Motor was deprecated on 14 May 2026. Use PyMongo's <code>AsyncMongoClient</code> or the sync client on the worker thread.</li>
+    </ul>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section id="risks" class="band alt">
+ <div class="wrap">
+  <h2>Tracing has to fail quietly: bound the queue, drop what doesn't fit, flush on exit</h2>
+  <div class="scroll">
+  <table class="stack">
+   <thead><tr><th>Risk</th><th>What goes wrong</th><th>Fix</th></tr></thead>
+   <tbody>
+    <tr><td>Large prompts encoded on the request thread</td><td>Node took 0.7 s to stringify a 50 MB object, blocking the event loop. In CPython, a busy encoder thread takes CPU from request threads.</td><td>Build a small dict on the request path. Mask, truncate and encode in the worker, cap each field's size, and send base64 media to object storage.</td></tr>
+    <tr><td>Database down</td><td>An unbounded queue grows until the process runs out of memory.</td><td>Bound the queue by count and by bytes, and drop and count what overflows. Retry 3 times with backoff, then drop. Pause after repeated failures.</td></tr>
+    <tr><td>Tracer bugs</td><td>An exception in tracing breaks the user's request.</td><td>Wrap emit and export in try/except and never raise into the app. If masking fails, blank only that field, not the whole batch.</td></tr>
+    <tr><td>Forked workers</td><td>A gunicorn or uWSGI child inherits a dead export thread and held locks.</td><td>Start the exporter after the fork, with <code>os.register_at_fork</code> or a <code>post_fork</code> hook.</td></tr>
+    <tr><td>Process exit</td><td><code>atexit</code> is skipped on SIGKILL and <code>os._exit</code>. An unref'd Node timer won't keep the process alive, and <code>beforeExit</code> doesn't fire on <code>process.exit()</code>.</td><td>Add a SIGTERM handler that calls <code>flush(timeout)</code> with a deadline.</td></tr>
+    <tr><td>Serverless freeze</td><td>The instance freezes after the response, and anything still queued is lost.</td><td>Flush after each request with Vercel <code>waitUntil</code> or Next.js <code>after()</code>, or Cloudflare <code>ctx.waitUntil</code> (up to 30 s). On Lambda, use an extension.</td></tr>
+    <tr><td>Different drop policies</td><td>OpenTelemetry Python drops the oldest span when the queue is full, and JS drops the newest.</td><td>Choose your policy on purpose and expose a dropped-spans counter.</td></tr>
+   </tbody>
+  </table>
+  </div>
+  <p class="note" style="margin-top:12px">Tracing should lose data by design. If some records must never be lost, such as per-customer billing or audit trails, they aren't telemetry: send them through a transactional write or a persistent queue instead.</p>
+ </div>
+</section>
+
+<section id="scale" class="band">
+ <div class="wrap">
+  <h2>Start with direct writes, then add a Collector and a queue when volume demands</h2>
+  <div class="stages">
+   <div><h3>Stage 1: direct writes</h3><div id="st1"></div><dl><dt>Use when</dt><dd>You have one service, up to a few hundred LLM calls per second, and can lose the occasional trace.</dd><dt>Trade-off</dt><dd>No new infrastructure, but every replica holds DB connections, and a slow DB shows up as memory pressure.</dd></dl></div>
+   <div><h3>Stage 2: Collector sidecar</h3><div id="st2"></div><dl><dt>Use when</dt><dd>You have several services, or want retries, redaction and sampling outside the app.</dd><dt>Trade-off</dt><dd>The Collector keeps an on-disk write-ahead log that survives crashes. Keep the app's own queue simple and lossy, because stacking queues in front of a local Collector can hurt the app.</dd></dl></div>
+   <div><h3>Stage 3: message queue</h3><div id="st3"></div><dl><dt>Use when</dt><dd>Volume is high, or loss isn't acceptable. Use ClickHouse once analytics span hundreds of millions of spans.</dd><dt>Trade-off</dt><dd>Kafka, Redis Streams or SQS let consumers write very large batches. Langfuse's server ended up with this shape.</dd></dl></div>
+  </div>
+  <p class="note" style="margin-top:12px">The thresholds are a rough guide, not benchmarks: there are no published limits for Postgres or MongoDB with LLM-sized payloads, so measure your own.</p>
+ </div>
+</section>
+
+<section id="plan" class="band alt">
+ <div class="wrap">
+  <h2>Four milestones, each one shippable on its own</h2>
+  <div class="ms">
+   <div><h3>Core pipeline</h3><ul><li>Span model with UUIDv7 ids</li><li>Context through ContextVar or AsyncLocalStorage</li><li>Background exporter: bounded queue, one worker, drop and count</li><li>OpenAI and Anthropic client wrappers</li><li><code>@trace</code> for agent steps and tools</li><li>PostgreSQL adapter and migrate command</li></ul><p class="done"><b>Done when</b> p50 and p99 latency are the same with tracing on and off, and stopping the database changes nothing for the app.</p></div>
+   <div><h3>Streaming and cost</h3><ul><li>Stream proxy with TTFT, closed in <code>finally</code></li><li>Usage normalization for OpenAI, Anthropic and Gemini</li><li>Versioned price table loaded at runtime</li><li><code>cost_source</code>, unpriced alerts</li><li>Job to recompute costs from raw usage</li></ul><p class="done"><b>Done when</b> one day of computed cost matches the provider's invoice.</p></div>
+   <div><h3>More stores, more safety</h3><ul><li>MongoDB and MySQL adapters</li><li>Mask, then truncate, then encode, in the worker</li><li>Large payloads moved to object storage</li><li>Fork safety and SIGTERM flush</li><li>Serverless flush helpers</li><li>Suppress flag against double recording</li></ul><p class="done"><b>Done when</b> one test suite passes against every adapter, and a forked gunicorn worker still exports.</p></div>
+   <div><h3>Scale and views</h3><ul><li>OpenTelemetry bridge for GenAI spans</li><li>Collector deployment recipe</li><li>ClickHouse adapter</li><li>Daily rollups: cost by model, p95 latency, errors, top users</li></ul><p class="done"><b>Done when</b> dashboards read rollups instead of raw spans, and adding the Collector needs no changes to instrumentation.</p></div>
+  </div>
+  <h3 style="margin-top:32px">What using the SDK looks like</h3>
+  <p class="small">The package is called <code>llmtrace</code> here as a working name. Content capture is off until you turn it on.</p>
+  <div class="tabs">
+   <div class="tabbar" role="tablist"><button role="tab" data-tab="py" aria-selected="true">Python</button><button role="tab" data-tab="ts" aria-selected="false">TypeScript</button></div>
+   <div data-panel="py"><div class="codehead"><span>app.py</span><button class="copy" data-copy="code-py">Copy</button></div>
+<pre><code id="code-py">import llmtrace
+from llmtrace.stores import PostgresStore
+from openai import OpenAI
+
+llmtrace.init(
+    store=PostgresStore.from_dsn("postgresql://tracer@db/observability", pool_size=2),
+    project="support",
+    capture_content=False,          # metadata, usage and cost only
+    batch_size=256, flush_interval_s=1.0, max_queue=10_000,
+)
+
+client = llmtrace.wrap(OpenAI())    # traces this client instance only
+
+@llmtrace.trace(type="tool")
+def search_orders(user_id: str) -&gt; list[dict]:
+    ...
+
+@llmtrace.trace(type="agent", name="support-agent")
+def run(question: str, user_id: str):
+    with llmtrace.context(user_id=user_id, session_id="s_77f0"):
+        orders = search_orders(user_id)
+        return client.chat.completions.create(
+            model="gpt-6.2-sol",
+            messages=[{"role": "user", "content": question}],
+        )</code></pre></div>
+   <div data-panel="ts" hidden><div class="codehead"><span>agent.ts</span><button class="copy" data-copy="code-ts">Copy</button></div>
+<pre><code id="code-ts">import { init, wrap, trace, withContext, flush } from "llmtrace";
+import { PostgresStore } from "llmtrace/stores/postgres";
+import OpenAI from "openai";
+
+init({
+  store: new PostgresStore({ connectionString: process.env.TRACE_DB_URL, max: 2 }),
+  project: "support",
+  captureContent: false,
+  batchSize: 256, flushIntervalMs: 1000, maxQueue: 10_000,
+});
+
+const client = wrap(new OpenAI());
+
+const searchOrders = trace({ type: "tool" }, async (userId: string) =&gt; {
+  return [];
+});
+
+export const run = trace({ type: "agent", name: "support-agent" },
+  (question: string, userId: string) =&gt;
+    withContext({ userId, sessionId: "s_77f0" }, async () =&gt; {
+      const orders = await searchOrders(userId);
+      return client.chat.completions.create({
+        model: "gpt-6.2-sol",
+        messages: [{ role: "user", content: question }],
+      });
+    }));
+
+// serverless: flush after the response is sent, without delaying it
+// after(() =&gt; flush({ timeoutMs: 2000 }));</code></pre></div>
+  </div>
+ </div>
+</section>
+
+<section id="sources" class="band">
+ <div class="wrap">
+  <h2>Sources</h2>
+  <ol class="src">
+   <li><a href="https://langfuse.com/blog/2024-12-langfuse-v3-infrastructure-evolution">Langfuse v3 infrastructure evolution</a></li>
+   <li><a href="https://langfuse.com/resources/engineering/langfuse-sdk-performance-test">Langfuse SDK performance test</a></li>
+   <li><a href="https://langfuse.com/changelog/2026-08-17-langfuse-v4">Langfuse v4 changelog</a></li>
+   <li><a href="https://langfuse.com/resources/engineering/clickhouse-at-agent-scale">Langfuse: ClickHouse at agent scale</a></li>
+   <li><a href="https://langfuse.com/docs/observability/features/token-and-cost-tracking">Langfuse token and cost tracking</a></li>
+   <li><a href="https://github.com/langfuse/langfuse-python/blob/main/langfuse/_client/span_processor.py">langfuse-python span processor</a></li>
+   <li><a href="https://github.com/langchain-ai/langsmith-sdk/blob/main/python/langsmith/client.py">langsmith-sdk client.py</a></li>
+   <li><a href="https://github.com/langchain-ai/langsmith-sdk/blob/main/python/langsmith/run_trees.py">langsmith-sdk run_trees.py</a></li>
+   <li><a href="https://docs.langchain.com/langsmith/run-data-format">LangSmith run data format</a></li>
+   <li><a href="https://opentelemetry.io/docs/specs/otel/trace/sdk/">OpenTelemetry Trace SDK specification</a></li>
+   <li><a href="https://github.com/open-telemetry/semantic-conventions-genai/blob/main/CHANGELOG.md">OpenTelemetry GenAI conventions changelog</a></li>
+   <li><a href="https://opentelemetry.io/docs/collector/resiliency/">OpenTelemetry Collector resiliency</a></li>
+   <li><a href="https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/exporter/clickhouseexporter/README.md">OpenTelemetry ClickHouse exporter</a></li>
+   <li><a href="https://opentelemetry-python.readthedocs.io/en/latest/examples/fork-process-model/README.html">OpenTelemetry Python fork process model</a></li>
+   <li><a href="https://github.com/openai/openai-python/blob/main/src/openai/types/completion_usage.py">openai-python completion usage</a></li>
+   <li><a href="https://platform.claude.com/docs/en/build-with-claude/prompt-caching">Claude prompt caching</a></li>
+   <li><a href="https://platform.claude.com/docs/en/about-claude/pricing">Claude pricing</a></li>
+   <li><a href="https://developers.openai.com/api/docs/pricing">OpenAI pricing</a></li>
+   <li><a href="https://aistudio.google.com/docs/pricing">Gemini API pricing</a></li>
+   <li><a href="https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json">LiteLLM model price file</a></li>
+   <li><a href="https://www.postgresql.org/docs/current/populate.html">PostgreSQL: populating a database</a></li>
+   <li><a href="https://www.mongodb.com/docs/manual/reference/method/db.collection.insertMany/">MongoDB insertMany</a></li>
+   <li><a href="https://github.com/Arize-ai/phoenix/blob/main/src/phoenix/db/models.py">Arize Phoenix database models</a></li>
+   <li><a href="https://nodejs.org/en/learn/asynchronous-work/dont-block-the-event-loop">Node.js: don't block the event loop</a></li>
+  </ol>
+  <p class="note">Compiled from vendor docs and SDK source code read on 8 December 2026. The trace, ids and user values on this page are sample data.</p>
+ </div>
+</section>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const reduce=window.matchMedia?matchMedia('(prefers-reduced-motion: reduce)').matches:false;
+const mk=(p,cols)=>`<defs>${cols.map(k=>`<marker id="${p}-${k}" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="f-${k}"/></marker>`).join('')}</defs>`;
+const cyl=(x,y,w,h)=>{const ry=Math.min(7,h/6);return `<path class="cy" d="M${x} ${y+ry}a${w/2} ${ry} 0 0 1 ${w} 0v${h-2*ry}a${w/2} ${ry} 0 0 1 ${-w} 0z"/><path class="cyt" d="M${x} ${y+ry}a${w/2} ${ry} 0 0 0 ${w} 0"/>`};
+
+/* architecture */
+const NODES={app:['Your app','client.chat(...)','r'],sdk:['Tracing wrapper','start span · proxy stream','r'],llm:['LLM provider','any provider API','n'],dash:['Dashboards','cost · latency','n'],exit:['Exit hooks','flush() on SIGTERM','s'],queue:['Bounded queue','2,048 spans, then drop','s'],worker:['Background worker','mask · price · encode','s'],pg:['PostgreSQL','COPY','db'],mg:['MongoDB','insertMany','db'],my:['MySQL','INSERT IGNORE','db'],ch:['ClickHouse','async insert','db']};
+const arch=$('#arch');
+const layout=W=>{const R=(x,y,w,h)=>({x:x*W,y,w:w*W,h});
+ if(W>=760)return{wide:true,H:450,split:182,n:{app:R(.02,72,.18,64),sdk:R(.29,72,.2,64),llm:R(.63,72,.17,64),dash:R(.84,72,.14,64),exit:R(.02,276,.19,64),queue:R(.29,276,.18,64),worker:R(.56,276,.19,64),pg:R(.81,218,.17,50),mg:R(.81,274,.17,50),my:R(.81,330,.17,50),ch:R(.81,386,.17,50)}};
+ return{wide:false,H:760,split:262,n:{app:R(.04,44,.44,64),llm:R(.52,44,.44,64),sdk:R(.04,164,.92,64),queue:R(.04,312,.44,64),exit:R(.52,312,.44,64),worker:R(.04,436,.92,64),pg:R(.04,548,.44,50),mg:R(.52,548,.44,50),my:R(.04,606,.44,50),ch:R(.52,606,.44,50),dash:R(.04,684,.92,60)}};};
+let lastW=0;
+function drawArch(){
+ const W=Math.round(arch.clientWidth);if(!W||W===lastW)return;lastW=W;
+ const L=layout(W),n=L.n,H=L.H;let o=mk('a',['ink','red','slate']);
+ const f=v=>v.toFixed(1);
+ const band=y=>y<L.split?'r':'s';
+ const ln=(pts,c,dash,mark,wd)=>{o+=`<polyline class="e s-${c}" points="${pts.map(p=>f(p[0])+','+f(p[1])).join(' ')}"${mark===false?'':` marker-end="url(#a-${c})"`}${dash?' stroke-dasharray="6 5"':''}${wd?` stroke-width="${wd}"`:''}/>`};
+ const lb=(x,y,t,a)=>{o+=`<text class="el h-${band(y)}" x="${f(x)}" y="${f(y)}" text-anchor="${a||'middle'}">${esc(t)}</text>`};
+ o+=`<rect class="b-r" x="0" y="0" width="${W}" height="${L.split}"/><rect class="b-s" x="0" y="${L.split}" width="${W}" height="${H-L.split}"/>`;
+ o+=`<text class="bl f-red" x="12" y="24">Request path: the caller waits for this</text>`;
+ o+=L.wide?`<text class="bl f-slate" x="12" y="${L.split+24}">Background thread</text>`:`<text class="bl f-slate" x="${W-12}" y="${L.split+22}" text-anchor="end">Background thread</text>`;
+ const a=n.app,s=n.sdk,l=n.llm,q=n.queue,w=n.worker,x=n.exit,d=n.dash,pg=n.pg,mg=n.mg,my=n.my,ch=n.ch;
+ const xq=q.x+q.w/2,cy=q.y+q.h/2;
+ if(L.wide){
+  const y1=a.y+22,y2=a.y+44,g1=(a.x+a.w+s.x)/2,g2=(s.x+s.w+l.x)/2;
+  ln([[a.x+a.w,y1],[s.x-1,y1]],'ink');lb(g1,y1-7,'call');
+  ln([[s.x,y2],[a.x+a.w+1,y2]],'ink');lb(g1,y2+17,'result');
+  ln([[s.x+s.w,y1],[l.x-1,y1]],'ink');lb(g2,y1-7,'request');
+  ln([[l.x,y2],[s.x+s.w+1,y2]],'ink');lb(g2,y2+17,'reply + usage');
+  ln([[xq,s.y+s.h],[xq,q.y-1]],'red',true,true,2.4);lb(xq+10,(s.y+s.h+q.y)/2+18,'emit(span): memory append','start');
+  ln([[x.x+x.w,cy],[q.x-1,cy]],'slate');
+  const gq=(q.x+q.w+w.x)/2;ln([[q.x+q.w,cy],[w.x-1,cy]],'slate');lb(gq,cy-8,'batch ≤512');lb(gq,cy+18,'or every 5 s');
+  const bx=(w.x+w.w+pg.x)/2;
+  ln([[w.x+w.w,cy],[bx,cy]],'slate',false,false);
+  ln([[bx,pg.y+pg.h/2],[bx,ch.y+ch.h/2]],'slate',false,false);
+  for(const b of [pg,mg,my,ch])ln([[bx,b.y+b.h/2],[b.x-1,b.y+b.h/2]],'slate');
+  lb(pg.x,pg.y-10,'write_spans()','start');
+  const xr=d.x+d.w*.8;ln([[xr,pg.y],[xr,d.y+d.h+1]],'ink');lb(xr-8,d.y+d.h+30,'read','end');
+ }else{
+  const ax=a.x+a.w/2,lx=l.x+l.w/2,ym=(a.y+a.h+s.y)/2+4;
+  ln([[ax-10,a.y+a.h],[ax-10,s.y-1]],'ink');lb(ax-18,ym,'call','end');
+  ln([[ax+10,s.y],[ax+10,a.y+a.h+1]],'ink');lb(ax+18,ym,'result','start');
+  ln([[lx-10,a.y+a.h],[lx-10,s.y-1]],'ink');lb(lx-18,ym,'request','end');
+  ln([[lx+10,s.y],[lx+10,l.y+l.h+1]],'ink');lb(lx+18,ym,'reply','start');
+  ln([[xq,s.y+s.h],[xq,q.y-1]],'red',true,true,2.4);lb(xq+10,q.y-16,'emit(span), µs','start');
+  ln([[x.x,cy],[q.x+q.w+1,cy]],'slate');
+  ln([[xq,q.y+q.h],[xq,w.y-1]],'slate');lb(xq+10,(q.y+q.h+w.y)/2+5,'batch ≤512 or every 5 s','start');
+  const wx=w.x+w.w/2,by=w.y+w.h+14,c1=pg.x+pg.w/2,c2=mg.x+mg.w/2;
+  ln([[wx,w.y+w.h],[wx,by]],'slate',false,false);
+  ln([[c1,by],[c2,by]],'slate',false,false);
+  ln([[c1,by],[c1,pg.y-1]],'slate');ln([[c2,by],[c2,mg.y-1]],'slate');
+  ln([[wx,by],[wx,ch.y+ch.h/2]],'slate',false,false);
+  ln([[wx,my.y+my.h/2],[my.x+my.w+1,my.y+my.h/2]],'slate');ln([[wx,ch.y+ch.h/2],[ch.x-1,ch.y+ch.h/2]],'slate');
+  const mx=my.x+my.w/2;ln([[mx,my.y+my.h],[mx,d.y-1]],'ink');lb(mx+10,(my.y+my.h+d.y)/2+5,'read','start');
+ }
+ for(const k in n){const r=n[k],m=NODES[k],isdb=m[2]==='db',cx=r.x+r.w/2,mid=r.y+r.h/2+(isdb?6:0);
+  o+=isdb?cyl(r.x,r.y,r.w,r.h):`<rect class="nd k-${m[2]}" x="${f(r.x)}" y="${r.y}" width="${f(r.w)}" height="${r.h}" rx="3"/>`;
+  const fit=m[1].length*6.8<r.w-16;
+  o+=`<text class="nt" x="${f(cx)}" y="${mid+(fit?-3:5)}" text-anchor="middle">${esc(m[0])}</text>`;
+  if(fit)o+=`<text class="ns" x="${f(cx)}" y="${mid+14}" text-anchor="middle">${esc(m[1])}</text>`;}
+ if(!reduce){
+  const p2=L.wide?`M${f(q.x+q.w)} ${f(cy)}H${f(w.x)}`:`M${f(xq)} ${f(q.y+q.h)}V${f(w.y)}`;
+  o+=`<circle r="4.5" class="f-red"><animateMotion dur="2.4s" repeatCount="indefinite" path="M${f(xq)} ${f(s.y+s.h)}V${f(q.y)}"/></circle>`;
+  o+=`<circle r="4.5" class="f-slate"><animateMotion dur="2.4s" repeatCount="indefinite" path="${p2}"/></circle>`;
+ }
+ arch.innerHTML=`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">${o}</svg>`;
+ arch.style.minHeight=H+'px';
+}
+const archRO=new ResizeObserver(drawArch);archRO.observe(arch);drawArch();
+
+/* naive vs batched */
+const mini=b=>{const p=b?'mb':'mn';let o=mk(p,['red','slate']);
+ for(let i=0;i<5;i++){const y=12+i*38;o+=`<rect class="nd k-r" x="8" y="${y}" width="84" height="28" rx="3"/><text class="ns2" x="50" y="${y+19}" text-anchor="middle">LLM call</text>`;
+  o+=b?`<line class="e s-slate" x1="93" y1="${y+14}" x2="148" y2="${80+i*12}" marker-end="url(#${p}-slate)"/>`:`<line class="e s-red" x1="93" y1="${y+14}" x2="223" y2="${88+i*8}" marker-end="url(#${p}-red)"/>`;}
+ if(b)o+=`<rect class="nd k-s" x="150" y="66" width="54" height="78" rx="3"/><text class="ns2" x="177" y="109" text-anchor="middle">queue</text><line class="e s-slate" x1="205" y1="105" x2="224" y2="105" stroke-width="3" marker-end="url(#${p}-slate)"/>`;
+ o+=cyl(226,70,64,72)+`<text class="ns2" x="258" y="114" text-anchor="middle">DB</text>`;
+ return `<svg viewBox="0 0 300 206" aria-hidden="true">${o}</svg>`};
+$('#m-naive').innerHTML=mini(false);$('#m-batch').innerHTML=mini(true);
+
+/* load calculator */
+const RATES=[1,2,5,10,20,50,100,200,500,1000,2000],PROCS=[1,2,4,8,16,32,64];
+const g=id=>document.getElementById(id);
+const num=v=>v>=100?Math.round(v).toLocaleString('en-US'):v>=10?v.toFixed(0):v>=1?v.toFixed(1):v.toFixed(2);
+function calc(){
+ const r=RATES[+g('rate').value],p=PROCS[+g('procs').value],iv=+g('intv').value,rtt=+g('rtt').value;
+ g('o-rate').textContent=r.toLocaleString('en-US')+' / s';g('o-procs').textContent=p;g('o-intv').textContent=iv+' s';g('o-rtt').textContent=rtt+' ms';
+ const per=r/p,full=per*iv>=512,ex=full?per/512:Math.min(per*iv,1)/iv,B=p*ex,N=r,ratio=N/B;
+ g('ratio').textContent=(ratio>=10?Math.round(ratio).toLocaleString('en-US'):ratio.toFixed(1))+'×';
+ g('ratio-l').textContent=ratio<1.5?'fewer writes: at this volume each batch holds about one span, so writes are rare either way':'fewer database writes with batching';
+ g('bb').style.width=Math.max(B/N*100,.8)+'%';
+ g('vn').textContent=num(N)+' / s';g('vb').textContent=num(B)+' / s';
+ g('dn').textContent=Math.round(N*86400).toLocaleString('en-US');g('db').textContent=Math.round(B*86400).toLocaleString('en-US');
+ g('spb').textContent=full?'512':Math.max(1,Math.round(per*iv)).toLocaleString('en-US');
+ g('ln').textContent='+'+rtt+' ms if awaited';
+}
+for(const id of ['rate','procs','intv','rtt'])g(id).addEventListener('input',calc);
+calc();
+
+/* sequence diagram */
+{
+ const X=[90,252,418,584,750,916],names=['Your code','Tracing wrapper','LLM API','Queue','Worker','Database'];
+ let o=mk('q',['ink','red','slate']);
+ o+=`<rect class="b-r" x="0" y="64" width="1000" height="318"/><rect class="b-s" x="0" y="404" width="1000" height="176"/>`;
+ X.forEach((x,i)=>{o+=`<line class="ll" x1="${x}" y1="52" x2="${x}" y2="574"/><rect class="nd k-${i<2?'r':i===2?'n':'s'}" x="${x-70}" y="14" width="140" height="38" rx="3"/><text class="nt" x="${x}" y="38" text-anchor="middle">${names[i]}</text>`});
+ o+=`<rect class="act-r" x="${X[0]-6}" y="92" width="12" height="268"/><rect class="act-r" x="${X[1]-6}" y="92" width="12" height="268"/><rect class="act-s" x="${X[4]-6}" y="440" width="12" height="110"/>`;
+ o+=`<line class="s-red" x1="60" y1="92" x2="60" y2="360" stroke-width="2"/><line class="s-red" x1="54" y1="92" x2="66" y2="92" stroke-width="2"/><line class="s-red" x1="54" y1="360" x2="66" y2="360" stroke-width="2"/><text class="el h-r f-red" transform="translate(48 226) rotate(-90)" text-anchor="middle">caller waits only for the LLM</text>`;
+ o+=`<line class="dv" x1="16" y1="394" x2="984" y2="394"/><text class="el h-s f-slate" x="110" y="424">later, on the background thread</text>`;
+ const M=[[0,1,92,'client.chat(...)','ink'],[1,1,124,'start span, t₀','ink',2],[1,2,166,'HTTPS request','ink'],[2,1,206,'first chunk: TTFT','ink',1],[1,0,240,'chunks, as they arrive','ink'],[2,1,282,'last chunk + usage','ink',1],[1,3,322,'emit(span): memory append','red'],[1,0,360,'return','ink'],[3,4,452,'batch of ≤512 spans','slate'],[4,4,484,'mask, price, encode','slate',3],[4,5,520,'bulk insert, one call','slate'],[5,4,552,'ok, duplicates ignored','slate',1]];
+ for(const [fr,to,y,txt,c,fl] of M){
+  const h=y<394?'r':'s';
+  if(fl===2||fl===3){const x=X[fr],dd=fl===2?1:-1;o+=`<path class="e s-${c}" d="M${x+6*dd} ${y-10}h${30*dd}v20h${-24*dd}" marker-end="url(#q-${c})"/><text class="el h-${h}" x="${x+44*dd}" y="${y+4}" text-anchor="${dd>0?'start':'end'}">${txt}</text>`;continue}
+  const right=X[to]>X[fr],x1=X[fr]+(right?6:-6),x2=X[to]+(right?-7:7);
+  o+=`<line class="e s-${c}" x1="${x1}" y1="${y}" x2="${x2}" y2="${y}" marker-end="url(#q-${c})"${fl===1?' stroke-dasharray="5 4"':''}${c==='red'?' stroke-width="2.4"':''}/><text class="el h-${h}${c==='red'?' f-red':''}" x="${(X[fr]+X[to])/2}" y="${y-8}" text-anchor="middle">${txt}</text>`;
+ }
+ $('#seq').innerHTML=`<svg viewBox="0 0 1000 584" style="display:block;width:100%;min-width:820px;height:auto" aria-hidden="true">${o}</svg>`;
+}
+
+/* agent trace waterfall (sample) */
+{
+ const P={i:2,c:.1,o:10},T=4.32;
+ const sp=[{d:0,n:'support-agent',t:'agent',s:0,e:4.32},{d:1,n:'plan',t:'llm',m:'gpt-6.2-sol',s:.04,e:1.31,f:.62,i:1200,c:0,o:180},{d:1,n:'search_orders',t:'tool',s:1.34,e:1.92},{d:2,n:'orders_db.query',t:'span',s:1.41,e:1.86},{d:1,n:'answer',t:'llm',m:'gpt-6.2-sol',s:1.96,e:4.28,f:2.41,i:3400,c:1024,o:420}];
+ const cost=s=>((s.i-s.c)*P.i+s.c*P.c+s.o*P.o)/1e6;
+ const ll=sp.filter(s=>s.t==='llm'),ti=ll.reduce((a,s)=>a+s.i,0),to=ll.reduce((a,s)=>a+s.o,0),tc=ll.reduce((a,s)=>a+cost(s),0);
+ const N=v=>v.toLocaleString('en-US'),$$=v=>'$'+v.toFixed(4);
+ const row=s=>{const ag=s.t==='agent',tk=ag?`${N(ti)} / ${N(to)}`:s.i!=null?`${N(s.i)} / ${N(s.o)}`:'',c=ag?$$(tc):s.i!=null?$$(cost(s)):'';
+  return `<div class="wr"><div class="wn" style="padding-left:${s.d*18}px"><span class="chip c-${s.t}">${s.t}</span>${esc(s.n)}</div><div class="wx"><span>${esc(s.m||'')}</span><span class="num">${tk}</span><span class="num">${c}</span></div><span class="num wd">${(s.e-s.s).toFixed(2)} s</span><div class="tl"><i class="c-${s.t}" style="left:${(s.s/T*100).toFixed(2)}%;width:${((s.e-s.s)/T*100).toFixed(2)}%"></i>${s.f!=null?`<b style="left:${(s.f/T*100).toFixed(2)}%"></b>`:''}</div></div>`};
+ $('#wf').innerHTML=`<div class="wr wh"><div>Span</div><div class="wx"><span>Model</span><span class="num">Tokens in / out</span><span class="num">Cost</span></div><span class="num wd">Duration</span><div>Timeline, 0 to ${T} s</div></div>`+sp.map(row).join('');
+}
+
+/* cost calculator */
+const PRE=[[true,60000,50000,2000,2,.1,10],[false,10000,50000,2000,2,.1,10]];
+const money=v=>'$'+(v<.001?v.toFixed(6):v.toFixed(4));
+function cost(){
+ const incl=g('m-incl').checked,I=Math.max(0,+g('c-in').value||0),C=Math.max(0,+g('c-cr').value||0),O=Math.max(0,+g('c-out').value||0);
+ const pi=Math.max(0,+g('p-in').value||0),pc=Math.max(0,+g('p-cr').value||0),po=Math.max(0,+g('p-out').value||0);
+ if(incl&&C>I){g('c-right').textContent='–';g('c-sum').innerHTML='<span class="warn">Cache-read tokens can\'t be more than the reported input when input includes the cache.</span>';g('c-naive').textContent='';return}
+ const un=incl?I-C:I,right=(un*pi+C*pc+O*po)/1e6,naive=(I*pi+O*po)/1e6;
+ g('c-right').textContent=money(right);
+ g('c-sum').textContent=`${un.toLocaleString('en-US')} uncached × $${pi} + ${C.toLocaleString('en-US')} cached × $${pc} + ${O.toLocaleString('en-US')} output × $${po}, each per 1M tokens.`;
+ const el=g('c-naive');
+ if(Math.abs(naive-right)<1e-12){el.textContent='Naive pricing gives the same answer here, because no tokens were cached.';return}
+ if(naive>right)el.innerHTML=`Naive pricing, every reported input token at the full rate: <b>${money(naive)}</b>, <b class="warn">${(naive/right).toFixed(1)}× too high</b>.`;
+ else el.innerHTML=`Naive pricing, cache reads ignored: <b>${money(naive)}</b>, <b class="warn">${Math.round((1-naive/right)*100)}% too low</b>.`;
+}
+for(const id of ['m-incl','m-excl','c-in','c-cr','c-out','p-in','p-cr','p-out'])g(id).addEventListener('input',cost);
+cost();
+
+/* tabs, copy, presets */
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.tab){const t=b.closest('.tabs');t.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-selected',String(x===b)));t.querySelectorAll('[data-panel]').forEach(p=>{p.hidden=p.dataset.panel!==b.dataset.tab});}
+ if(b.dataset.copy){const src=g(b.dataset.copy);const done=t=>{b.textContent=t;setTimeout(()=>{b.textContent='Copy'},1600)};
+  try{navigator.clipboard.writeText(src.textContent).then(()=>done('Copied'),()=>done('Select to copy'))}catch(err){done('Select to copy')}}
+ if(b.dataset.preset!=null){const v=PRE[+b.dataset.preset];g(v[0]?'m-incl':'m-excl').checked=true;['c-in','c-cr','c-out','p-in','p-cr','p-out'].forEach((id,i)=>{g(id).value=v[i+1]});cost();}
+});
+
+/* scaling stages */
+{
+ const box=(x,y,w,t,k)=>`<rect class="nd k-${k}" x="${x}" y="${y}" width="${w}" height="34" rx="3"/><text class="ns2" x="${x+w/2}" y="${y+21}" text-anchor="middle">${t}</text>`;
+ const ar=(x1,y1,x2,y2,c,p)=>`<line class="e s-${c}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" marker-end="url(#${p}-${c})"/>`;
+ const db=(x,y,w,t)=>cyl(x,y,w,44)+`<text class="ns2" x="${x+w/2}" y="${y+28}" text-anchor="middle">${t}</text>`;
+ const sv=(h,body)=>`<svg viewBox="0 0 320 ${h}" aria-hidden="true">${body}</svg>`;
+ $('#st1').innerHTML=sv(120,mk('s1',['slate'])+box(10,40,130,'App + worker','r')+ar(142,57,206,57,'slate','s1')+`<text class="el h-b" x="174" y="48" text-anchor="middle">batch</text>`+db(210,35,100,'Your DB'));
+ $('#st2').innerHTML=sv(120,mk('s2',['slate'])+box(4,40,70,'App','r')+ar(76,57,112,57,'slate','s2')+`<text class="el h-b" x="94" y="48" text-anchor="middle">OTLP</text>`+box(116,40,96,'Collector','s')+`<text class="ns" x="164" y="92" text-anchor="middle">retry · WAL · redact</text>`+ar(214,57,238,57,'slate','s2')+db(242,35,74,'DB'));
+ $('#st3').innerHTML=sv(130,mk('s3',['slate'])+box(4,14,60,'App','r')+ar(66,31,86,31,'slate','s3')+box(90,14,90,'Collector','s')+ar(182,31,202,31,'slate','s3')+box(206,14,110,'Kafka / Redis','s')+ar(261,50,261,74,'slate','s3')+box(206,78,110,'Consumers','s')+ar(204,95,176,95,'slate','s3')+db(70,73,104,'ClickHouse'));
+}
+}
+</script>
+</body>
+</html>

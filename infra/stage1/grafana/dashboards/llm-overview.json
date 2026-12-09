@@ -1,0 +1,672 @@
+{
+  "uid": "llmtrace-overview",
+  "title": "LLM tracing",
+  "tags": [
+    "llmtrace"
+  ],
+  "description": "Spans written by the llmtrace SDK to the llm_spans table.",
+  "schemaVersion": 41,
+  "version": 1,
+  "editable": false,
+  "graphTooltip": 1,
+  "timezone": "browser",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "refresh": "1m",
+  "annotations": {
+    "list": []
+  },
+  "links": [],
+  "templating": {
+    "list": [
+      {
+        "name": "project",
+        "label": "Project",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "llmtrace-pg"
+        },
+        "query": "SELECT DISTINCT project_id FROM llm_spans WHERE start_time > now() - interval '30 days' ORDER BY 1",
+        "definition": "SELECT DISTINCT project_id FROM llm_spans WHERE start_time > now() - interval '30 days' ORDER BY 1",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "sort": 1,
+        "current": {}
+      },
+      {
+        "name": "trace_id",
+        "label": "Trace ID",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Spend",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "llmtrace-pg"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "llmtrace-pg"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT coalesce(sum(cost_usd), 0) AS spend FROM llm_spans WHERE $__timeFilter(start_time) AND project_id IN ($project)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto"
+      },
+      "description": "Priced calls only: see 'Unpriced models' for calls with no price."
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "LLM calls",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "llmtrace-pg"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "llmtrace-pg"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT count(*) AS calls FROM llm_spans WHERE $__timeFilter(start_time) AND project_id IN ($project) AND type = 'llm'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "LLM error rate",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "llmtrace-pg"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "llmtrace-pg"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT coalesce(avg((status = 'error')::int), 0) AS error_rate FROM llm_spans WHERE $__timeFilter(start_time) AND project_id IN ($project) AND type = 'llm'"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "LLM latency p95",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "llmtrace-pg"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "llmtrace-pg"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch from end_time - start_time) * 1000) AS p95_ms FROM llm_spans WHERE $__timeFilter(start_time) AND project_id IN ($project) AND type = 'llm' AND end_time IS NOT NULL"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value",
+        "justifyMode": "auto"
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Spend by model",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "llmtrace-pg"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "llmtrace-pg"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT $__timeGroupAlias(start_time, $__interval), coalesce(model, 'unknown') AS metric, sum(cost_usd) AS value FROM llm_spans WHERE $__timeFilter(start_time) AND project_id IN ($project) AND cost_usd IS NOT NULL GROUP BY 1, 2 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 12,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Tokens",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "llmtrace-pg"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "llmtrace-pg"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT $__timeGroupAlias(start_time, $__interval), sum(input_tokens) AS \"input (uncached)\", sum(cache_read_tokens) AS \"cache read\", sum(cache_write_tokens) AS \"cache write\", sum(output_tokens) AS \"output\", sum(reasoning_tokens) AS \"reasoning (in output)\" FROM llm_spans WHERE $__timeFilter(start_time) AND project_id IN ($project) AND type = 'llm' GROUP BY 1 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 12,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "LLM latency",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "llmtrace-pg"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "llmtrace-pg"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "time_series",
+          "rawSql": "SELECT $__timeGroupAlias(start_time, $__interval), percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch from end_time - start_time) * 1000) AS p50, percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch from end_time - start_time) * 1000) AS p95, percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch from first_token_at - start_time) * 1000) AS \"time to first token p50\" FROM llm_spans WHERE $__timeFilter(start_time) AND project_id IN ($project) AND type = 'llm' AND end_time IS NOT NULL GROUP BY 1 ORDER BY 1"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 12,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "description": "Time to first token is recorded for streamed calls only."
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Top users by spend",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "llmtrace-pg"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "llmtrace-pg"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT coalesce(user_id, '(none)') AS user_id, count(*) FILTER (WHERE type = 'llm') AS llm_calls, coalesce(sum(input_tokens + cache_read_tokens + cache_write_tokens), 0) AS input_tokens, coalesce(sum(output_tokens), 0) AS output_tokens, sum(cost_usd) AS cost_usd FROM llm_spans WHERE $__timeFilter(start_time) AND project_id IN ($project) GROUP BY 1 ORDER BY cost_usd DESC NULLS LAST LIMIT 20"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cost_usd"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Recent traces",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "llmtrace-pg"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "llmtrace-pg"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT r.start_time AS \"time\", r.trace_id, r.name, r.user_id, r.session_id, r.status, round(extract(epoch from r.end_time - r.start_time) * 1000) AS duration_ms, t.spans, t.cost_usd FROM llm_spans r CROSS JOIN LATERAL (SELECT count(*) AS spans, sum(s.cost_usd) AS cost_usd FROM llm_spans s WHERE s.project_id = r.project_id AND s.trace_id = r.trace_id) t WHERE $__timeFilter(r.start_time) AND r.project_id IN ($project) AND r.parent_span_id IS NULL ORDER BY r.start_time DESC LIMIT 50"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "duration_ms"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cost_usd"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "trace_id"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Show the spans of this trace",
+                    "url": "/d/llmtrace-overview/llm-tracing?${__url_time_range}&${project:queryparam}&var-trace_id=${__value.raw}"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "description": "Root spans. Click a trace_id to list its spans below."
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "Spans in the selected trace",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "llmtrace-pg"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 29,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "llmtrace-pg"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT start_time AS \"time\", type, name, model, status, round(extract(epoch from end_time - start_time) * 1000) AS duration_ms, input_tokens, cache_read_tokens, output_tokens, cost_usd, cost_source, error, left(output::text, 300) AS output_preview, span_id, parent_span_id FROM llm_spans WHERE project_id IN ($project) AND trace_id = NULLIF(${trace_id:sqlstring}, '')::uuid ORDER BY start_time"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "duration_ms"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "cost_usd"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "description": "Pick a trace in 'Recent traces', or paste an id into the Trace ID box. output_preview is empty unless the SDK runs with capture_content=True."
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Recent errors",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "llmtrace-pg"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "llmtrace-pg"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT start_time AS \"time\", type, name, model, error, trace_id FROM llm_spans WHERE $__timeFilter(start_time) AND project_id IN ($project) AND status = 'error' ORDER BY start_time DESC LIMIT 50"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "trace_id"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Show the spans of this trace",
+                    "url": "/d/llmtrace-overview/llm-tracing?${__url_time_range}&${project:queryparam}&var-trace_id=${__value.raw}"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 12,
+      "type": "table",
+      "title": "Unpriced models",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "llmtrace-pg"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 38,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "llmtrace-pg"
+          },
+          "editorMode": "code",
+          "rawQuery": true,
+          "format": "table",
+          "rawSql": "SELECT coalesce(model, '(none)') AS model, provider, count(*) AS calls, max(start_time) AS last_seen FROM llm_spans WHERE $__timeFilter(start_time) AND project_id IN ($project) AND cost_source = 'unpriced' GROUP BY 1, 2 ORDER BY calls DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "description": "Calls whose model has no entry in the SDK's price table. Add them to your prices file so spend is complete."
+    }
+  ]
+}

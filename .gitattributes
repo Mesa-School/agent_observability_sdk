@@ -1,0 +1,6 @@
+* text=auto
+
+# shell scripts run inside Linux containers: CRLF line endings would break them
+*.sh text eol=lf
+
+*.png binary
