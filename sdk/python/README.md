@@ -8,11 +8,11 @@ service sits in between, and the call you are tracing never waits for the databa
 your code ── LLM call ──► provider
      │
      └─ span ends ─► in-memory queue ─► background thread ─► batch INSERT ─► your DB
-        (~10–20 µs)                       (mask, truncate, price, every 1 s or 256 spans)
+        (~10–25 µs)                       (mask, truncate, price, every 1 s or 256 spans)
 ```
 
-On the request path a finished span is appended to a queue, measured at a median of 11–18 µs
-and a p99 of 30–50 µs per span (`examples/overhead_benchmark.py`, with a store that takes 50 ms
+On the request path a finished span is appended to a queue, measured on a laptop at a median of 11–25 µs
+and a p99 of 30–140 µs per span (`benchmarks/overhead_benchmark.py`, with a store that takes 50 ms
 per batch). Pricing, masking and the database write happen on one background thread.
 Spans are dropped when the queue is full or the database stays down, and both cases are counted.
 The SDK never blocks the call and never raises into your code.

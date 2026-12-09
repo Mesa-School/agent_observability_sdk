@@ -3,26 +3,55 @@
 .env.*
 !.env.example
 
-# Python
-.venv/
-venv/
+# Streamlit secrets, if you keep keys there instead of .env
+.streamlit/secrets.toml
+
+# Python bytecode
 __pycache__/
 *.py[cod]
-*.egg-info/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Packaging
 build/
 dist/
-.coverage
-htmlcov/
+wheels/
+*.egg-info/
+.eggs/
+*.egg
 
-# Demo output
+# Tests, coverage and type checkers
+.pytest_cache/
+.tox/
+.nox/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.mypy_cache/
+.dmypy.json
+.pyre/
+.pytype/
+.ruff_cache/
+
+# Notebooks
+.ipynb_checkpoints/
+
+# Demo output and logs
 llmtrace-demo.jsonl
 *.log
 
-# Editors and OS
+# Editors, tools and OS files
 .vscode/
 .idea/
+*.swp
+*~
+.claude/settings.local.json
 .DS_Store
 Thumbs.db
+desktop.ini

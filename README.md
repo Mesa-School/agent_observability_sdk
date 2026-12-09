@@ -37,7 +37,7 @@ def answer(question):
 flowchart LR
     subgraph app["Your app process"]
         code["Agent code<br/>@llmtrace.trace"] --> wrap["Wrapped LLM client<br/>llmtrace.wrap(client)"]
-        wrap -->|"span ends: ~10-20 µs"| queue[("In-memory queue<br/>bounded")]
+        wrap -->|"span ends: ~10-25 µs"| queue[("In-memory queue<br/>bounded")]
         queue --> worker["Background exporter thread<br/>mask · truncate · price · batch"]
     end
     wrap <-->|"request / response<br/>never waits for tracing"| llm["LLM provider<br/>OpenAI · Anthropic · OpenRouter"]
@@ -48,7 +48,7 @@ flowchart LR
 1. **Wrap** your OpenAI or Anthropic client, and decorate your agent and tool functions.
    Each call becomes a *span*. Spans from one run share a `trace_id` and link to their parent.
 2. When a span ends, it is **appended to an in-memory queue**. That's the only work on the
-   request path: a median of 11–18 µs, measured.
+   request path: a median of 11–25 µs, measured on a laptop.
 3. A **background thread** batches the queued spans every second or every 256 spans. It
    redacts and truncates content, works out the cost, and writes the batch in one insert.
    Writes are keyed on the span ID, so a retried batch never creates duplicates.
@@ -72,16 +72,25 @@ is in [docs/architecture.md](docs/architecture.md).
 
 ```
 .
-├── sdk/python/          The llmtrace SDK: tracing, background exporter, cost engine, DB adapters
-│   ├── src/llmtrace/    package source
-│   ├── tests/           unit + integration tests
-│   └── examples/        quickstart, offline demo, overhead benchmark
-├── examples/chatbot/    Demo app: chat with a tool-using agent on OpenRouter, traced into MongoDB,
-│                        with Traces and Costs pages (Streamlit, no Docker)
-├── infra/stage1/        Docker Compose: PostgreSQL + a provisioned Grafana dashboard
-├── docs/                Architecture, research report and notes, the visual plan, screenshots
-├── .env.example         Settings for the demo app (copy to .env, which git ignores)
-└── .github/workflows/   CI: tests against real PostgreSQL, MySQL and MongoDB
+├── sdk/python/                 The llmtrace SDK (pip package)
+│   ├── src/llmtrace/
+│   │   ├── __init__.py         init(), wrap(), trace, span, context, flush(), shutdown()
+│   │   ├── tracing.py          spans, nesting, the @trace decorator
+│   │   ├── exporter.py         background thread: queue, batching, retries, circuit breaker
+│   │   ├── prepare.py          raw span → row: mask, truncate, normalise usage, price
+│   │   ├── cost/               price table (prices.json) and usage normalisation
+│   │   ├── stores/             PostgreSQL, MySQL, MongoDB, JSONL and in-memory adapters
+│   │   ├── wrappers/           OpenAI (and OpenRouter, Azure) and Anthropic clients
+│   │   └── cli.py              python -m llmtrace ddl | migrate
+│   ├── tests/                  unit + integration tests
+│   ├── examples/               quickstart, offline demo (no API keys)
+│   └── benchmarks/             request-path overhead benchmark
+├── examples/chatbot/           Demo app: chat with a tool-using agent on OpenRouter, traced into
+│                               MongoDB, with Traces and Costs pages (Streamlit, no Docker)
+├── infra/stage1/               Docker Compose: PostgreSQL + a provisioned Grafana dashboard
+├── docs/                       Architecture, research report and notes, the visual plan, screenshots
+├── .env.example                Settings for the demo app (copy to .env, which git ignores)
+└── .github/workflows/          CI: tests against real PostgreSQL, MySQL and MongoDB
 ```
 
 ## Quick start

@@ -3,7 +3,7 @@
 The store below sleeps 50 ms per batch, standing in for a slow or distant database.
 The request path only appends to a queue, so its cost stays in microseconds.
 
-    python examples/overhead_benchmark.py
+    python benchmarks/overhead_benchmark.py
 """
 import statistics
 import time

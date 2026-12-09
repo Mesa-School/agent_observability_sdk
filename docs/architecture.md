@@ -65,7 +65,7 @@ sequenceDiagram
     App->>SDK: client.chat.completions.create(...)
     SDK->>LLM: the same request, unchanged
     LLM-->>SDK: response
-    SDK->>Q: append the finished span (~10-20 µs)
+    SDK->>Q: append the finished span (~10-25 µs)
     SDK-->>App: the same response object
     Note over W: every 1 s, or as soon as 256 spans are queued
     W->>Q: take a batch
