@@ -28,97 +28,77 @@ flowchart LR
 
 Your code never waits for tracing: each finished step, called a *span*, goes into a queue in memory, and a background goroutine writes it.
 
-It stores the same documents as the [Python SDK](../python), so both can share a collection and the same trace pages. Laravel Go is still in beta, so run the tests before you move to a newer version of it.
+It stores the same documents as the [Python SDK](../python), plus `duration_ms` and `metadata`, so both can share a collection and the same trace pages. Laravel Go is still in beta, so run the tests before you move to a newer version of it.
 
 **On this page:** [Try it](#try-it) · [See the traces](#see-the-traces-in-mongodb) · [Add it to your application](#add-it-to-your-application) · [How it works](#how-it-works) · [Settings](#settings) · [Work on this SDK](#work-on-this-sdk)
 
 ## Try it
 
-The demo is a small support agent in [`examples/demo`](examples/demo). Its model is a stand-in, so it needs no API key and costs nothing.
+[`examples/chatbot`](examples/chatbot) is a chat page with an agent that can use a calculator, a clock and a small docs search. Under each answer you see what the agent did, and its trace is one click away.
 
-You need [Go](https://go.dev/doc/install) 1.27 or later, `make`, and [MongoDB](https://www.mongodb.com/docs/manual/tutorial/install-mongodb-on-ubuntu/) with `mongosh`. On Windows, install them in Ubuntu ([WSL](https://learn.microsoft.com/windows/wsl/install)).
+![The chat page: three questions, and under each answer a timeline with the LLM calls, the tool, tokens, cost and time](../../docs/images/laravel-go-chat.png)
 
-**1. Windows only: open Ubuntu from PowerShell,** in this folder. Keep the window open. When it closes, Ubuntu stops, and MongoDB with it.
+You need [Go](https://go.dev/doc/install) 1.27 or later, `make`, and [MongoDB](https://www.mongodb.com/docs/manual/tutorial/install-mongodb-on-ubuntu/), on your machine or on Atlas. On Windows, install them in Ubuntu ([WSL](https://learn.microsoft.com/windows/wsl/install)).
+
+**1. Fill in the repository's `.env`** ([example](../../.env.example)). The Python chatbot uses the same file, and you can leave out either part:
+
+- `OPENROUTER_API_KEY`: a real model answers, and each question costs a little. Without it, a stand-in answers for free. It uses the tools, but only repeats what they return.
+- `MONGO_CONNECTION_STRING` and `MONGO_DATABASE`: the traces go there, for example to Atlas. Without them, they go to `llmtrace` in the MongoDB on your machine.
+
+**2. Windows only: open Ubuntu from PowerShell,** in this folder. Keep the window open. When it closes, Ubuntu stops, and MongoDB with it.
 
 ```powershell
 cd sdk\laravel-go
 wsl -d Ubuntu-24.04 -u root -e bash -l
 ```
 
-**2. Start MongoDB and run the demo.** Add `sudo` before `systemctl` if you aren't root.
+**3. Start MongoDB and the chatbot.** Skip the first line if your traces go to Atlas. Add `sudo` before `systemctl` if you aren't root.
 
 ```shell
 systemctl start mongod
-make demo
+make chat
 ```
 
-It prints the trace it just stored:
+**4. Open <http://localhost:8000>** and ask something. Stop the chatbot with `Ctrl+C`. If port 8000 is taken, use `make chat PORT=8001`.
 
-```text
-Question: Where is my order 4821?
-Answer:   I checked. Here is what I found: order 4821: on its way, arrives on Friday.
-
-STEP                         TYPE       TIME    INPUT   CACHED   OUTPUT  COST
-answer                       agent     325ms
-├─ chat gpt-6.2-sol          llm       152ms      416     1024       18  $0.0011144
-├─ find_order                tool       21ms
-└─ chat gpt-6.2-sol          llm       152ms      456     1024       24  $0.0012544
-```
-
-**3. Try the rest:**
-
-| Command | What it does |
+| Page | What it shows |
 |---|---|
-| `make logs` | Shows the last 20 spans in MongoDB |
-| `make serve` | Runs the demo in a browser: <http://localhost:8000/?q=Where+is+order+99>. Stop it with `Ctrl+C` |
-| `make check` | Runs everything CI checks, including all tests |
-| `make bench` | Measures the time that recording adds |
-| `make demo-live` | Asks a real model on OpenRouter, with the key from the repository's `.env`. This costs a little |
-
-From PowerShell you can also run one command without opening Ubuntu first:
-
-```powershell
-wsl -d Ubuntu-24.04 -u root -- bash -lc "systemctl start mongod && make demo && make logs"
-```
+| **Chat** | The conversation. Click the line under an answer to open its trace |
+| **Traces** | The steps of each question on a timeline. Open a step to see what went in and what came out |
+| **Costs** | Spending per hour or day, per model and per user |
 
 ## See the traces in MongoDB
 
-Every step is one document in the collection `llm_spans` of the database `llmtrace`.
+Every step is one document in the collection `llm_spans`, with its input, its output, `duration_ms` (the time it took) and `metadata` (the user's device, and more). The chatbot's sidebar shows which database and server they are in.
 
-**In the terminal,** `make logs` shows the newest steps. To ask your own questions, open `mongosh llmtrace`:
+**In the browser,** the chatbot's **Traces** page reads them from there:
 
-```js
-// The newest step, with everything that is stored
-db.llm_spans.find().sort({ start_time: -1 }).limit(1)
+![The Traces page: one question with the agent, two LLM calls and a tool call on a timeline, with tokens and cost](../../docs/images/laravel-go-trace.png)
 
-// All steps of one trace, in order
-db.llm_spans.find({ trace_id: "PASTE-A-TRACE-ID" }).sort({ start_time: 1, _id: 1 })
-
-// What failed
-db.llm_spans.find({ status: "error" }).sort({ start_time: -1 })
-
-// Calls and cost per model
-db.llm_spans.aggregate([
-  { $match: { type: "llm" } },
-  { $group: { _id: "$model", calls: { $sum: 1 }, cost: { $sum: "$cost_usd" } } }
-])
-```
-
-**In a window,** connect [MongoDB Compass](https://www.mongodb.com/products/tools/compass) to `mongodb://localhost:27017` and open `llmtrace`, then `llm_spans`. On Windows, keep the Ubuntu window from step 1 open.
-
-**As a timeline,** use the trace viewer of the [demo chatbot](../../examples/chatbot). It needs a one-time [setup](../../docs/usage-guide.md#1-set-up). Then, in a second PowerShell window:
+**In the terminal,** `make logs` shows the last 5 questions. While the chatbot runs, use a second PowerShell window in this folder:
 
 ```powershell
-cd examples\chatbot
-$env:MONGO_CONNECTION_STRING = "mongodb://localhost:27017"
-$env:MONGO_DATABASE = "llmtrace"
-$env:LLMTRACE_PROJECT = "demo"
-.\.venv\Scripts\python.exe -m streamlit run app.py
+wsl -d Ubuntu-24.04 -u root -- bash -lc "make logs"
 ```
 
-Open **Traces** and choose **Everyone**:
+```text
+2026-12-13 14:02:17 UTC  user demo-user  chat chat-988db724
+From:   mobile, Pixel 7, Android 14, Chrome 148.0.7778.96, 127.0.0.1, Asia/Calcutta
+Input:  What is 12 * 12?
+Output: 12 * 12 is 144.
+┌────────────────────────────────┬───────┬────────┬────────────────┬────────────┬───────────────────────────────────┐
+│ Step                           ┆ Type  ┆ Time   ┆ Tokens         ┆ Cost       ┆ Details                           │
+╞════════════════════════════════╪═══════╪════════╪════════════════╪════════════╪═══════════════════════════════════╡
+│ chat_turn                      ┆ agent ┆ 3.23 s ┆ 431 in, 81 out ┆ $0.0012540 ┆                                   │
+│ └ chat google/gemini-3.7-flash ┆ llm   ┆ 1.74 s ┆ 188 in, 53 out ┆ $0.0006795 ┆                                   │
+│ └ calculator                   ┆ tool  ┆ 390 µs ┆                ┆            ┆ {"expression":"12 * 12"} gave 144 │
+│ └ chat google/gemini-3.7-flash ┆ llm   ┆ 1.49 s ┆ 243 in, 28 out ┆ $0.0005745 ┆                                   │
+└────────────────────────────────┴───────┴────────┴────────────────┴────────────┴───────────────────────────────────┘
+```
 
-![One question to the Laravel Go demo: the agent, two LLM calls and a tool call on a timeline, with their tokens and cost](../../docs/images/laravel-go-trace.png)
+**As documents,** open the collection in [MongoDB Compass](https://www.mongodb.com/products/tools/compass). Filter by `{ project_id: "laravel-chatbot" }`, because the Python chatbot can write to the same one. The MongoDB on your machine is at `mongodb://localhost:27017`. On Windows, keep the Ubuntu window from step 2 open for it.
+
+The chatbot's pages and `make logs` only show its own project. For the traces of your application, use the viewer of the [Python chatbot](../../examples/chatbot). Point its `MONGO_CONNECTION_STRING` and `MONGO_DATABASE` at your database, and set `LLMTRACE_PROJECT` to your project.
 
 ## Add it to your application
 
@@ -219,6 +199,38 @@ ctx := llmtrace.With(r, llmtrace.Details{
 })
 ```
 
+`Metadata` is stored in `attributes`, as the Python SDK does. The `metadata` block below is separate.
+
+### Know the device
+
+Each step of a web request, and of the jobs it queued, gets a `metadata` block. You don't have to do anything for it:
+
+```js
+metadata: {
+  device:  { type: "mobile", model: "Pixel 7", os: "Android", os_version: "14", browser: "Chrome",
+             browser_version: "148.0.7778.96", languages: ["en-IN", "en"], user_agent: "Mozilla/5.0 (Linux; …" },
+  network: { ip: "103.21.4.0", country: "IN" },     // without the last part of the address
+  request: { id: "7262c107…", method: "POST", route: "/api/chat", host: "app.test", https: true,
+             protocol: "HTTP/2.0", referer: "www.app.test" },
+  client:  { timezone: "Asia/Kolkata", screen: { width: 412, height: 915 } },   // what your app sends
+  server:  { host: "web-1", os: "linux", arch: "amd64", go: "1.27.5", laravel: "v0.3.0", sdk: "v0.1.0" }
+}
+```
+
+A browser's request doesn't tell the screen, the time zone, or Windows 10 from 11. Let your page or app send what you need, and pass it on:
+
+```go
+ctx := llmtrace.With(r, llmtrace.Details{Client: input.Client}) // a map[string]any
+```
+
+The chatbot does this: see `client` in [`app.js`](examples/chatbot/page/app.js).
+
+- **This is personal data.** Tell your users about it. `LLMTRACE_COLLECT_METADATA=false` turns it off.
+- **Never stored:** cookies, login tokens, the request's body, and the parameters and path of its address. Only the route's pattern is.
+- **The IP address** loses its last part, unless you set `LLMTRACE_FULL_IP=true`. Behind a load balancer, list it in Laravel's `Middleware.Proxies`, or you get the balancer's address.
+- **`country`** is there when Cloudflare, CloudFront or Vercel is in front of your application.
+- **Routes in `Routes.Bare`** have no `route`. Commands and scheduled work only have `server`.
+
 ### Other providers
 
 Record the model and tokens yourself, and the call is priced like the others:
@@ -234,7 +246,7 @@ span.End(err)
 
 ### One question, from the browser to MongoDB
 
-The spans are written in the background, so the answer doesn't wait for them. (Only the demo waits, because it prints the trace.)
+The spans are written in the background, so the answer doesn't wait for them.
 
 ```mermaid
 sequenceDiagram
@@ -246,21 +258,21 @@ sequenceDiagram
     participant Queue as Queue in memory
     participant DB as MongoDB
 
-    User->>Agent: Where is my order 4821?
+    User->>Agent: What is 18% of 2,450?
     Agent->>MW: What should I do?
     MW->>LLM: the same request
-    LLM-->>MW: Call find_order
+    LLM-->>MW: Call calculator
     MW-->>Agent: the same reply
     MW-)Queue: span "chat"
-    Note over Agent: runs find_order
-    Agent-)Queue: span "find_order"
-    Agent->>MW: Here is the order
+    Note over Agent: runs calculator
+    Agent-)Queue: span "calculator"
+    Agent->>MW: It returned 441
     MW->>LLM: the same request
-    LLM-->>MW: It arrives on Friday
+    LLM-->>MW: 18% of 2,450 is 441
     MW-->>Agent: the same reply
     MW-)Queue: span "chat"
-    Agent-)Queue: span "answer"
-    Agent-->>User: It arrives on Friday
+    Agent-)Queue: span "chat_turn"
+    Agent-->>User: 18% of 2,450 is 441
     Queue-)DB: all 4 spans in one write, about a second later
 ```
 
@@ -270,22 +282,23 @@ The four spans of that question share a `trace_id`, and `parent_span_id` makes t
 
 ```js
 {
-  _id: "01a26f75-ba15-756b-a3e1-6ab348d1f3f7",             // the span's own id
-  trace_id: "01a26f75-b95d-7411-911b-d7687c72b4ca",        // the same for all 4 spans
-  parent_span_id: "01a26f75-b95d-7411-911b-d7687c72b4ca",  // the "answer" step
-  project_id: "demo", type: "llm", name: "chat gpt-6.2-sol", status: "ok",
-  start_time: ISODate("2026-12-13T12:51:56.053Z"),
-  end_time: ISODate("2026-12-13T12:51:56.204Z"),
-  model: "gpt-6.2-sol",
-  input_tokens: 456, cache_read_tokens: 1024, output_tokens: 24,
-  cost_usd: Decimal128("0.0012544"),
-  cost_source: "computed",                                 // or "reported", "unpriced", "no_usage"
-  user_id: "u_1", session_id: "demo", tags: ["demo"],
+  _id: "01a26fac-6759-70c1-bda5-0f893ec01250",             // the span's own id
+  trace_id: "01a26fac-5d2b-7525-b78f-6f91c8599e0a",        // the same for all 4 spans
+  parent_span_id: "01a26fac-5d2b-7525-b78f-6f91c8599e0a",  // the "chat_turn" step
+  project_id: "laravel-chatbot", type: "llm", name: "chat google/gemini-3.7-flash", status: "ok",
+  start_time: ISODate("2026-12-13T13:51:39.353Z"),
+  end_time: ISODate("2026-12-13T13:51:40.975Z"),
+  duration_ms: 1622.02,                                    // to the microsecond
+  provider: "openrouter", model: "google/gemini-3.7-flash",
+  input_tokens: 269, cache_read_tokens: 0, output_tokens: 31, reasoning_tokens: 15,
+  cost_usd: Decimal128("0.000636"),
+  cost_source: "reported",                                 // or "computed", "unpriced", "no_usage"
+  user_id: "demo-user", session_id: "chat-c6297dc2", tags: ["chatbot"],
   attributes: { environment: "local", finish_reason: "stop" }
 }
 ```
 
-Prompts, replies and error messages are **not** stored unless you set `LLMTRACE_CAPTURE_CONTENT=true`. The demo does. To remove personal data from them first, set a mask:
+Prompts, replies and error messages are **not** stored unless you set `LLMTRACE_CAPTURE_CONTENT=true`. The chatbot does. To remove personal data from them first, set a mask:
 
 ```go
 llmtrace.New(func(cfg *llmtrace.Config) {
@@ -293,7 +306,7 @@ llmtrace.New(func(cfg *llmtrace.Config) {
 })
 ```
 
-These are always stored, and never masked: user and session ids, tags, metadata, attributes, model settings and token counts. What you pass to `SetInput` and `SetOutput` is always stored too, but it is masked.
+These are always stored, and never masked: user and session ids, tags, [metadata](#know-the-device), attributes, model settings and token counts. What you pass to `SetInput` and `SetOutput` is always stored too, but it is masked.
 
 ### When MongoDB is slow or down
 
@@ -335,6 +348,8 @@ Servers and queue workers write what is left when they stop, which delays the st
 | `LLMTRACE_COLLECTION` | `llm_spans` | Collection |
 | `LLMTRACE_PROJECT` | `default` | Keeps applications that share a collection apart |
 | `LLMTRACE_CAPTURE_CONTENT` | `false` | Stores prompts, replies and error messages |
+| `LLMTRACE_COLLECT_METADATA` | `true` | Stores the device, network, request and server |
+| `LLMTRACE_FULL_IP` | `false` | Stores the user's whole IP address |
 | `LLMTRACE_PRICES_FILE` | | Your prices, or LiteLLM's `model_prices_and_context_window.json` |
 | `LLMTRACE_ENVIRONMENT` | `APP_ENV` | Stored with every span |
 | `LLMTRACE_RELEASE` | | Stored with every span |
@@ -371,13 +386,15 @@ flowchart LR
 | `llmtrace.go`, `config.go` | Installs the package: settings, the migrate command, the flush at shutdown |
 | `span.go`, `scope.go` | `Trace`, `Start`, `With`, and how spans find their parent |
 | `middleware.go` | Records the calls of an OpenAI or Anthropic client |
+| `metadata.go` | Notes who sent a request, for the `metadata` block |
 | `cost.go` | The public names for prices and token counts |
 | `internal/provider` | Reads the requests and replies of OpenAI and Anthropic. Add another API here |
 | `internal/record` | What a span keeps, and how it becomes a MongoDB document: masking, cutting short, errors, ids |
+| `internal/useragent` | Finds the device, system and browser in a `User-Agent` header |
 | `internal/cost` | Token counts and prices |
 | `internal/export` | The queue, batches, retries, and the pause when MongoDB is down |
 | `internal/mongostore` | Writes to MongoDB, and creates the indexes (`llmtrace:migrate`) |
 | `internal/jsonvalue` | Copies values so that the application can keep changing them |
 | `internal/spantest`, `internal/hook` | Helpers for the tests |
 | `tests` | Tests that use the SDK the way an application does. The tests of one internal package are beside it |
-| `examples/demo` | A Laravel Go application that uses the SDK, and the script behind `make logs` |
+| `examples/chatbot` | The chatbot: a Laravel Go application that uses the SDK, with the command behind `make logs` |

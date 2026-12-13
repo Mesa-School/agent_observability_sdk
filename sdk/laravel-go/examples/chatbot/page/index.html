@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent chat</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <aside>
+    <h1>Agent chat</h1>
+    <nav>
+      <a href="#chat">Chat</a>
+      <a href="#traces">Traces</a>
+      <a href="#costs">Costs</a>
+    </nav>
+    <button id="new-chat" type="button">New chat</button>
+    <label for="user">Your user ID</label>
+    <input id="user" autocomplete="off" spellcheck="false" aria-describedby="user-help">
+    <p id="user-help" class="quiet">Saved with every step of your chat.</p>
+    <p id="about" class="quiet"></p>
+  </aside>
+  <main id="view" tabindex="-1"></main>
+</body>
+</html>

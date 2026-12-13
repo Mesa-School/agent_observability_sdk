@@ -4,24 +4,24 @@
 export LLMTRACE_TEST_MONGO_URL ?= mongodb://127.0.0.1:27017
 export APP_ENV ?= local
 
+# Where make chat listens. Change it with make chat PORT=8001.
+PORT ?= 8000
+
 .DEFAULT_GOAL := help
-.PHONY: help demo demo-live serve logs test check cover bench mongo
+.PHONY: help chat logs test check cover bench mongo
 
 help: ## List the commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  make %-10s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
-demo: mongo ## Ask the demo agent something and print its trace (no API key needed)
-	@go run ./examples/demo llmtrace:migrate
-	@go run ./examples/demo demo:ask
+# The chatbot reads its model and MongoDB from the repository's .env.
+chat logs: export CHATBOT_ENV_DIR = ../..
 
-demo-live: mongo ## The same with a real model, which costs a little (uses OPENROUTER_* from the repository's .env)
-	@DEMO_LIVE=true DEMO_ENV_DIR=../.. go run ./examples/demo demo:ask
+chat: ## Chat with the agent on http://localhost:8000, or another PORT=8001
+	@go run ./examples/chatbot llmtrace:migrate
+	@go run ./examples/chatbot serve --port $(PORT)
 
-serve: mongo ## Open the demo in a browser, on http://localhost:8000
-	@go run ./examples/demo serve
-
-logs: mongo ## Show the last 20 spans in the local MongoDB, newest first
-	@mongosh llmtrace --quiet examples/demo/logs.js
+logs: ## Show the last 5 questions: input, output, and the time of each step
+	@go run ./examples/chatbot chatbot:logs
 
 test: mongo ## Run all tests
 	go test ./...

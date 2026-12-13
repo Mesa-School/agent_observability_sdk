@@ -90,7 +90,7 @@ is in [docs/architecture.md](docs/architecture.md).
 │   ├── *.go                    what applications use: New, Middleware, Trace, With
 │   ├── internal/               queue, cost, provider formats, MongoDB
 │   ├── tests/                  tests that use it the way an application does
-│   └── examples/demo/          a small Laravel Go app with a traced agent (no API keys)
+│   └── examples/chatbot/       the chatbot in Laravel Go, with Chat, Traces and Costs pages
 ├── examples/chatbot/           Demo app: chat with a tool-using agent on OpenRouter, traced into
 │                               MongoDB, with Traces and Costs pages (Streamlit, no Docker)
 ├── infra/stage1/               Docker Compose: PostgreSQL + a provisioned Grafana dashboard
@@ -138,13 +138,19 @@ See [examples/chatbot/README.md](examples/chatbot/README.md).
 
 ### 3. Or try the Laravel Go SDK
 
-You need Go 1.27+, `make` and a local MongoDB. On Windows, use Ubuntu in WSL.
+You need Go 1.27+, `make` and a MongoDB, local or on Atlas. On Windows, use Ubuntu in WSL.
 
 ```bash
 cd sdk/laravel-go
-make demo      # ask a small agent something and print its trace (no API key)
-make logs      # show the last 20 spans in MongoDB
+make chat      # chat with a traced agent on http://localhost:8000
+make logs      # the last questions: input, output, and the time of each step
 ```
+
+It uses the OpenRouter key and the MongoDB from `.env`, like the Python chatbot. Without a key, a stand-in answers for free.
+
+| Chat | Traces |
+|---|---|
+| ![Laravel Go chat page](docs/images/laravel-go-chat.png) | ![Laravel Go traces page](docs/images/laravel-go-trace.png) |
 
 [sdk/laravel-go/README.md](sdk/laravel-go/README.md) has the PowerShell commands, diagrams of how it works, and how
 to add it to your application.
@@ -193,7 +199,7 @@ chatbot and the Postgres + Grafana stack. The Laravel Go SDK is new.
 | Checked | How |
 |---|---|
 | SDK core, wrappers, cost engine | unit tests, using the real OpenAI/Anthropic client libraries against mocked HTTP |
-| Laravel Go SDK | unit tests with the real OpenAI/Anthropic client libraries against a local stand-in, and a real MongoDB. Not yet run against a live provider |
+| Laravel Go SDK | unit tests with the real OpenAI/Anthropic client libraries against a local stand-in, and a real MongoDB. Its chatbot also end to end against OpenRouter |
 | PostgreSQL store and Grafana queries | against a real PostgreSQL wire server, locally |
 | MongoDB store, demo chatbot | end to end against MongoDB Atlas and OpenRouter |
 | MySQL store, Postgres `COPY` mode, Docker stack | in CI only: not yet run against a live server |
