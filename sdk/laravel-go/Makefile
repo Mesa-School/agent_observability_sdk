@@ -5,7 +5,7 @@ export LLMTRACE_TEST_MONGO_URL ?= mongodb://127.0.0.1:27017
 export APP_ENV ?= local
 
 .DEFAULT_GOAL := help
-.PHONY: help demo demo-live serve test check cover bench mongo
+.PHONY: help demo demo-live serve logs test check cover bench mongo
 
 help: ## List the commands
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  make %-10s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -19,6 +19,9 @@ demo-live: mongo ## The same with a real model, which costs a little (uses OPENR
 
 serve: mongo ## Open the demo in a browser, on http://localhost:8000
 	@go run ./examples/demo serve
+
+logs: mongo ## Show the last 20 spans in the local MongoDB, newest first
+	@mongosh llmtrace --quiet examples/demo/logs.js
 
 test: mongo ## Run all tests
 	go test ./...

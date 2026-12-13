@@ -141,10 +141,13 @@ See [examples/chatbot/README.md](examples/chatbot/README.md).
 You need Go 1.27+, `make` and a local MongoDB. On Windows, use Ubuntu in WSL.
 
 ```bash
-cd sdk/laravel-go && make demo
+cd sdk/laravel-go
+make demo      # ask a small agent something and print its trace (no API key)
+make logs      # show the last 20 spans in MongoDB
 ```
 
-See [sdk/laravel-go/README.md](sdk/laravel-go/README.md).
+[sdk/laravel-go/README.md](sdk/laravel-go/README.md) has the PowerShell commands, diagrams of how it works, and how
+to add it to your application.
 
 ### 4. Or run PostgreSQL + Grafana (Docker)
 
