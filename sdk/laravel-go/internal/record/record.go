@@ -46,4 +46,6 @@ type Scope struct {
 	SessionID string         `json:"session_id,omitzero"`
 	Tags      []string       `json:"tags,omitempty"`
 	Metadata  map[string]any `json:"metadata,omitempty"`
+	Client    map[string]any `json:"client,omitempty"`
+	Request   *Request       `json:"request,omitempty"`
 }

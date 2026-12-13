@@ -31,11 +31,16 @@ type Details struct {
 	// Metadata is stored in the attributes of each span. Like the other
 	// details, it is stored even when content capture is off, and isn't masked.
 	Metadata map[string]any
+	// Client is what the user's browser or app tells about itself, such as its
+	// version, the time zone and the screen. It is stored in metadata.client,
+	// beside what llmtrace finds out on its own. More than 4,000 characters are
+	// cut short.
+	Client map[string]any
 }
 
 // With returns a context whose spans carry the details, also in jobs queued
-// with it. It adds to the details ctx already has: tags and metadata are
-// merged, and empty fields change nothing.
+// with it. It adds to the details ctx already has: tags, metadata and client
+// are merged, and empty fields change nothing.
 //
 //	ctx := llmtrace.With(r, llmtrace.Details{UserID: user.ID, SessionID: chat.ID})
 func With(ctx context.Context, d Details) context.Context {
@@ -53,15 +58,22 @@ func With(ctx context.Context, d Details) context.Context {
 			s.Tags = append(s.Tags, tag)
 		}
 	}
-	if len(d.Metadata) > 0 {
-		merged := maps.Clone(s.Metadata)
-		if merged == nil {
-			merged = map[string]any{}
-		}
-		for k, v := range d.Metadata {
-			merged[k] = jsonvalue.Snapshot(v)
-		}
-		s.Metadata = merged
-	}
+	s.Metadata = merged(s.Metadata, d.Metadata)
+	s.Client = merged(s.Client, d.Client)
 	return withScope(ctx, s)
+}
+
+// merged returns a copy of old with a snapshot of each value in changes.
+func merged(old, changes map[string]any) map[string]any {
+	if len(changes) == 0 {
+		return old
+	}
+	result := maps.Clone(old)
+	if result == nil {
+		result = map[string]any{}
+	}
+	for k, v := range changes {
+		result[k] = jsonvalue.Snapshot(v)
+	}
+	return result
 }

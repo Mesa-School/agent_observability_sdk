@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
@@ -28,10 +29,11 @@ type Options struct {
 	MaxFieldChars  int
 	Mask           func(value any) any
 	Prices         *cost.PriceTable
+	Server         *Server // nil stores nothing about it
 }
 
 // Document turns a record into the document that is stored. Its fields are the
-// Python SDK's, so both can write to one collection.
+// Python SDK's, duration_ms and metadata, so both can write to one collection.
 func Document(r *Record, cfg *Options) bson.D {
 	doc := bson.D{{Key: "_id", Value: r.SpanID}, {Key: "project_id", Value: cfg.Project}, {Key: "trace_id", Value: r.TraceID}}
 	add := func(name string, value any) { doc = append(doc, bson.E{Key: name, Value: value}) }
@@ -46,6 +48,8 @@ func Document(r *Record, cfg *Options) bson.D {
 	text("name", r.Name)
 	add("start_time", r.Start)
 	add("end_time", r.End)
+	// MongoDB keeps times to the millisecond, and many tools take less than one.
+	add("duration_ms", float64(r.End.Sub(r.Start).Round(time.Microsecond).Microseconds())/1000)
 	if !r.FirstToken.IsZero() {
 		add("first_token_at", r.FirstToken)
 	}
@@ -64,6 +68,9 @@ func Document(r *Record, cfg *Options) bson.D {
 		tags = append(tags, strings.ToValidUTF8(tag, "\uFFFD"))
 	}
 	add("tags", tags)
+	if m := metadata(&r.Scope, cfg); len(m) > 0 {
+		add("metadata", bson.D(m))
+	}
 	if v := content(r.Input, cfg); v != nil {
 		add("input", toBSON(v))
 	}

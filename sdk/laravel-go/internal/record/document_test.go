@@ -41,6 +41,13 @@ func TestADocumentUsesTheSpanIDAsItsIDAndLeavesOutEmptyFields(t *testing.T) {
 		"input", "output", "usage_raw", "cost_usd", "input_tokens")
 }
 
+func TestHowLongAStepTookIsStoredToTheMicrosecond(t *testing.T) {
+	doc := Document(testRecord(func(r *Record) { r.End = r.Start.Add(12_400 * time.Nanosecond) }), testOptions())
+	spantest.AssertField(t, doc, "duration_ms", 0.012)
+	doc = Document(testRecord(func(r *Record) { r.End = r.Start.Add(1836*time.Millisecond + 250*time.Microsecond) }), testOptions())
+	spantest.AssertField(t, doc, "duration_ms", 1836.25)
+}
+
 func TestTokensAndAComputedCostAreStored(t *testing.T) {
 	doc := Document(testRecord(func(r *Record) {
 		r.Usage, r.UsageKind = json.RawMessage(spantest.OpenAIUsage), cost.UsageOpenAIChat

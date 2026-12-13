@@ -19,6 +19,13 @@ type Config struct {
 	// messages. It is off by default, because they often contain personal data.
 	// LLMTRACE_CAPTURE_CONTENT.
 	CaptureContent bool
+	// CollectMetadata stores who a span was for and where it ran: the device,
+	// network and request, and the server. It is on by default.
+	// LLMTRACE_COLLECT_METADATA.
+	CollectMetadata bool
+	// FullIP stores the user's whole IP address. By default the last part is
+	// left out, because an address is personal data. LLMTRACE_FULL_IP.
+	FullIP bool
 	// Environment is stored with every span, such as "production".
 	// LLMTRACE_ENVIRONMENT, or APP_ENV.
 	Environment string

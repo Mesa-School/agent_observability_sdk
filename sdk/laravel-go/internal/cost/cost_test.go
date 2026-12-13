@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -218,7 +219,8 @@ func TestTheBundledPricesMatchThePythonSDK(t *testing.T) {
 	} else if err != nil {
 		t.Fatal(err)
 	}
-	if string(python) != string(bundledPrices) {
+	lines := func(file []byte) string { return strings.ReplaceAll(string(file), "\r\n", "\n") } // Git may change line endings on Windows
+	if lines(python) != lines(bundledPrices) {
 		t.Error("prices.json differs from the Python SDK's: copy the newer file over the other")
 	}
 }

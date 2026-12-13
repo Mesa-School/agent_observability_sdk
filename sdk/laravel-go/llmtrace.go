@@ -79,18 +79,20 @@ func From(ctx context.Context) *Tracer { return laravel.ServicesOf[*Tracer](ctx)
 func (t *Tracer) Register(app *laravel.Registrar) error {
 	env := app.Env()
 	cfg := &Config{
-		MongoURL:       env.String("LLMTRACE_MONGO_URL", ""),
-		Database:       env.String("LLMTRACE_DATABASE", "llmtrace"),
-		Collection:     env.String("LLMTRACE_COLLECTION", "llm_spans"),
-		Project:        env.String("LLMTRACE_PROJECT", "default"),
-		CaptureContent: env.Bool("LLMTRACE_CAPTURE_CONTENT", false),
-		Environment:    env.String("LLMTRACE_ENVIRONMENT", env.String("APP_ENV", "")),
-		Release:        env.String("LLMTRACE_RELEASE", ""),
-		MaxFieldChars:  env.Int("LLMTRACE_MAX_FIELD_CHARS", 20_000),
-		BatchSize:      256,
-		FlushInterval:  time.Second,
-		MaxQueue:       10_000,
-		MaxRetries:     3,
+		MongoURL:        env.String("LLMTRACE_MONGO_URL", ""),
+		Database:        env.String("LLMTRACE_DATABASE", "llmtrace"),
+		Collection:      env.String("LLMTRACE_COLLECTION", "llm_spans"),
+		Project:         env.String("LLMTRACE_PROJECT", "default"),
+		CaptureContent:  env.Bool("LLMTRACE_CAPTURE_CONTENT", false),
+		CollectMetadata: env.Bool("LLMTRACE_COLLECT_METADATA", true),
+		FullIP:          env.Bool("LLMTRACE_FULL_IP", false),
+		Environment:     env.String("LLMTRACE_ENVIRONMENT", env.String("APP_ENV", "")),
+		Release:         env.String("LLMTRACE_RELEASE", ""),
+		MaxFieldChars:   env.Int("LLMTRACE_MAX_FIELD_CHARS", 20_000),
+		BatchSize:       256,
+		FlushInterval:   time.Second,
+		MaxQueue:        10_000,
+		MaxRetries:      3,
 	}
 	var err error
 	if file := env.String("LLMTRACE_PRICES_FILE", ""); file != "" {
@@ -113,6 +115,13 @@ func (t *Tracer) Register(app *laravel.Registrar) error {
 	t.active.Store(nil)
 	if cfg.MongoURL != "" {
 		t.active.Store(&active{cfg, newExporter(t.openStore(cfg), cfg)})
+		if cfg.CollectMetadata {
+			app.Middleware(func(m *laravel.Middleware) {
+				m.Global.Append(collectRequest{cfg.FullIP})
+				m.Web.Prepend(collectRoute{})
+				m.API.Prepend(collectRoute{})
+			})
+		}
 	}
 	app.Services(t)
 	app.Commands(&mongostore.MigrateCommand{URL: cfg.MongoURL, Database: cfg.Database, Collection: cfg.Collection})
@@ -137,6 +146,9 @@ func newExporter(store export.Store, cfg *Config) *export.Exporter {
 	content := &record.Options{
 		Project: cfg.Project, Environment: cfg.Environment, Release: cfg.Release,
 		CaptureContent: cfg.CaptureContent, MaxFieldChars: cfg.MaxFieldChars, Mask: cfg.Mask, Prices: cfg.Prices,
+	}
+	if cfg.CollectMetadata {
+		content.Server = thisServer()
 	}
 	return export.New(store, export.Options{
 		BatchSize: cfg.BatchSize, FlushInterval: cfg.FlushInterval, MaxQueue: cfg.MaxQueue, MaxRetries: cfg.MaxRetries,

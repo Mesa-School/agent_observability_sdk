@@ -3,12 +3,17 @@ package tests
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	laravel "go.laravel.com"
+	"go.laravel.com/config"
 	"go.laravel.com/laraveltest"
+	"go.laravel.com/routing"
+	"go.laravel.com/web"
 
 	llmtrace "github.com/Mesa-School/agent_observability_sdk/sdk/laravel-go"
 )
@@ -45,5 +50,30 @@ func BenchmarkMiddleware(b *testing.B) {
 		})
 		io.Copy(io.Discard, res.Body)
 		res.Body.Close()
+	}
+}
+
+// BenchmarkRequest is what noting the metadata costs a request that records
+// nothing. Compare "with" and "without".
+func BenchmarkRequest(b *testing.B) {
+	for name, collect := range map[string]bool{"without": false, "with": true} {
+		b.Run(name, func(b *testing.B) {
+			tracer := newTracer(discard{}, func(c *llmtrace.Config) { c.CollectMetadata = collect })
+			app, err := laravel.New(laravel.Options{
+				Env: config.NewEnv(map[string]string{"APP_ENV": "testing", "LLMTRACE_MONGO_URL": "mongodb://unused"}), Logger: slog.New(slog.DiscardHandler),
+				Packages: []laravel.Package{tracer},
+				Routes: laravel.Routes{API: func(route *routing.Router, _ *config.Config) {
+					route.Get("/ping", func(*web.Request) *web.Response { return web.Text("ok") })
+				}},
+			})
+			if err != nil {
+				b.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodGet, "/api/ping", nil)
+			req.Header.Set("User-Agent", pixel)
+			for b.Loop() {
+				app.ServeHTTP(httptest.NewRecorder(), req)
+			}
+		})
 	}
 }
