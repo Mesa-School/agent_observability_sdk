@@ -3,4 +3,10 @@
 # shell scripts run inside Linux containers: CRLF line endings would break them
 *.sh text eol=lf
 
+# make fails on CRLF, and gofmt reports files that have it
+Makefile text eol=lf
+*.go text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf
+
 *.png binary

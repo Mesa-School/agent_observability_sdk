@@ -14,7 +14,8 @@ It writes straight into a database you already run: PostgreSQL, MySQL or MongoDB
 LangSmith or Langfuse and no tracing service to call. The app doesn't slow down, because the
 database write happens on a background thread.
 
-The Python package is **`llmtrace`** ([`sdk/python`](sdk/python)).
+The Python package is **`llmtrace`** ([`sdk/python`](sdk/python)). There is also a version for
+[Laravel Go](https://laravel.com/go) that writes to MongoDB ([`sdk/laravel-go`](sdk/laravel-go)).
 
 ```python
 import llmtrace
@@ -85,6 +86,11 @@ is in [docs/architecture.md](docs/architecture.md).
 │   ├── tests/                  unit + integration tests
 │   ├── examples/               quickstart, offline demo (no API keys)
 │   └── benchmarks/             request-path overhead benchmark
+├── sdk/laravel-go/             The SDK for Laravel Go, MongoDB only (Go module)
+│   ├── *.go                    what applications use: New, Middleware, Trace, With
+│   ├── internal/               queue, cost, provider formats, MongoDB
+│   ├── tests/                  tests that use it the way an application does
+│   └── examples/demo/          a small Laravel Go app with a traced agent (no API keys)
 ├── examples/chatbot/           Demo app: chat with a tool-using agent on OpenRouter, traced into
 │                               MongoDB, with Traces and Costs pages (Streamlit, no Docker)
 ├── infra/stage1/               Docker Compose: PostgreSQL + a provisioned Grafana dashboard
@@ -130,7 +136,17 @@ See [examples/chatbot/README.md](examples/chatbot/README.md).
 |---|---|
 | ![Chat page](docs/images/chatbot-chat.png) | ![Costs page](docs/images/chatbot-costs.png) |
 
-### 3. Or run PostgreSQL + Grafana (Docker)
+### 3. Or try the Laravel Go SDK
+
+You need Go 1.27+, `make` and a local MongoDB. On Windows, use Ubuntu in WSL.
+
+```bash
+cd sdk/laravel-go && make demo
+```
+
+See [sdk/laravel-go/README.md](sdk/laravel-go/README.md).
+
+### 4. Or run PostgreSQL + Grafana (Docker)
 
 ```bash
 cd infra/stage1 && cp .env.example .env && docker compose up -d
@@ -158,19 +174,23 @@ venv/Scripts/python -m pytest                      # database tests skip unless 
 # LLMTRACE_TEST_PG_DSN=postgresql://...  LLMTRACE_TEST_MYSQL_URL=mysql://...  LLMTRACE_TEST_MONGO_URL=mongodb://...
 
 cd ../../examples/chatbot && .venv/Scripts/python -m pytest     # chatbot tests (no network, no API key)
+
+cd ../../sdk/laravel-go && make check              # Laravel Go SDK: everything CI checks, needs MongoDB
 ```
 
 CI ([.github/workflows/tests.yml](.github/workflows/tests.yml)) runs the SDK tests on Python
-3.10–3.13 against real PostgreSQL, MySQL and MongoDB containers, plus the chatbot tests.
+3.10–3.13 against real PostgreSQL, MySQL and MongoDB containers, the Laravel Go SDK's tests against
+MongoDB, plus the chatbot tests.
 
 ## Status
 
 Stage 1 of the plan is built: the Python SDK, the database adapters, the cost engine, the demo
-chatbot and the Postgres + Grafana stack.
+chatbot and the Postgres + Grafana stack. The Laravel Go SDK is new.
 
 | Checked | How |
 |---|---|
 | SDK core, wrappers, cost engine | unit tests, using the real OpenAI/Anthropic client libraries against mocked HTTP |
+| Laravel Go SDK | unit tests with the real OpenAI/Anthropic client libraries against a local stand-in, and a real MongoDB. Not yet run against a live provider |
 | PostgreSQL store and Grafana queries | against a real PostgreSQL wire server, locally |
 | MongoDB store, demo chatbot | end to end against MongoDB Atlas and OpenRouter |
 | MySQL store, Postgres `COPY` mode, Docker stack | in CI only: not yet run against a live server |

@@ -1,0 +1,15 @@
+{
+  "version": "llmtrace-sample-2026-12-01",
+  "_note": "Sample table with one verified entry. Load your providers' rate cards, or LiteLLM's model_prices_and_context_window.json, with init(price_table=PriceTable.from_file(path)).",
+  "models": [
+    {
+      "id": "gpt-6.2-sol",
+      "provider": "openai",
+      "effective_from": "2026-12-01",
+      "usd_per_million": { "input": 2.00, "cache_read": 0.10, "output": 10.00 },
+      "service_tiers": {
+        "batch": { "input": 1.00, "cache_read": 0.05, "output": 5.00 }
+      }
+    }
+  ]
+}
