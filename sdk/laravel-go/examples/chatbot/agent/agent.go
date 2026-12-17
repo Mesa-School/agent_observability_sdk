@@ -51,7 +51,11 @@ func New(env *config.Env) *Agent {
 			option.WithHTTPClient(&http.Client{Transport: standIn{}}))
 		return &Agent{llm: openai.NewClient(options...), Model: standInModel}
 	}
-	options = append(options, option.WithAPIKey(key),
+	// Many questions at once each need a connection to the model. Go keeps two
+	// idle connections to a server, and would open a new one for most calls.
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConnsPerHost = 4096
+	options = append(options, option.WithAPIKey(key), option.WithHTTPClient(&http.Client{Transport: transport}),
 		option.WithBaseURL(env.String("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")),
 		option.WithUnsafeAllowHTTP(),              // for a model on this machine; others still need HTTPS
 		option.WithJSONSet("usage.include", true)) // has OpenRouter report what each call cost

@@ -1,0 +1,137 @@
+# The llmtrace chatbot -> AWS EKS, the way the other Mesa apps go (Mesa-School/mesa-gitops, ADD-A-NEW-APPLICATION.md).
+#
+#   push to main that changes sdk/laravel-go : all tests -> build the image and try it -> push to ECR
+#                                           -> write the new tag in mesa-gitops -> Argo CD creates the indexes, then rolls it out.
+#
+# Until the repository variable AWS_ROLE_ARN is set, it stops after trying the image: nothing is pushed or deployed.
+# This repository is public. The AWS role trusts main of this repository alone, so a pull request or a fork can't push.
+#
+# Repository settings (Settings -> Secrets and variables -> Actions):
+#   Variable AWS_ROLE_ARN : the role from mesa-aws-infra layer 06-cicd. It may only push prod-mesaschool/llmtrace-chatbot.
+#   Secret   GITOPS_TOKEN : a fine-grained token for Mesa-School/mesa-gitops with "Contents: read and write".
+name: "llmtrace chatbot - AWS CI/CD"
+
+# Only main, and no manual start from another branch: the AWS role trusts main alone, and so should the deploy.
+# To deploy the same commit again: Actions -> the run -> Re-run all jobs.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "sdk/laravel-go/**"
+      - ".github/workflows/llmtrace-chatbot-aws-ci-cd.yml"
+
+concurrency:
+  group: cicd-llmtrace-chatbot
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  ECR_REPOSITORY: prod-mesaschool/llmtrace-chatbot
+  GITOPS_REPO: Mesa-School/mesa-gitops
+  GITOPS_VALUES_FILE: apps/values/llmtrace-chatbot.yaml
+
+# Every action is pinned to a commit, with its version as a comment: a moved tag can't change what runs here.
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  # Builds and tries the image without any AWS rights. Only the push job below can sign in to AWS.
+  image:
+    needs: [tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: meta
+        run: echo "tag=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: Build the image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: sdk/laravel-go
+          file: sdk/laravel-go/examples/chatbot/Dockerfile
+          load: true
+          tags: chatbot:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # As in the cluster: the indexes first, then the chatbot with no rights on the host. The stand-in model answers.
+      - name: The migration and the chatbot work
+        run: |
+          docker network create ci
+          docker run -d --name mongo --network ci mongo:8
+          for _ in $(seq 30); do docker exec mongo mongosh --quiet --eval 'db.runCommand({ping: 1}).ok' && break; sleep 1; done
+          docker run --rm --network ci --cap-drop ALL --security-opt no-new-privileges \
+            -e LLMTRACE_MONGO_URL=mongodb://mongo:27017 chatbot:ci llmtrace:migrate
+          docker run -d --name chatbot --network ci -p 8000:8000 --cap-drop ALL --security-opt no-new-privileges \
+            -e LLMTRACE_MONGO_URL=mongodb://mongo:27017 -e APP_URL=http://localhost:8000 chatbot:ci
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8000/healthz > /dev/null || { docker logs chatbot; exit 1; }
+          curl -fsS -H "Content-Type: application/json" -d '{"messages":[{"role":"user","content":"2 * 3"}],"user_id":"ci"}' \
+            http://localhost:8000/api/chat | grep -q '6' || { docker logs chatbot; exit 1; }
+      - name: Keep the image that was tried, for the push
+        if: vars.AWS_ROLE_ARN != ''
+        run: docker save chatbot:ci | gzip > chatbot.tar.gz
+      - if: vars.AWS_ROLE_ARN != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: chatbot-image
+          path: chatbot.tar.gz
+          retention-days: 1
+
+  # The only job that can sign in to AWS: it pushes the very image that was tried, and runs nothing else.
+  push:
+    needs: [image]
+    if: vars.AWS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write # sign in to AWS without a key
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: chatbot-image
+      - run: gunzip -c chatbot.tar.gz | docker load
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ap-south-1
+      - name: Sign in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+      - name: Push the image
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ needs.image.outputs.tag }}
+        run: docker tag chatbot:ci "$IMAGE" && docker push "$IMAGE"
+
+  # Argo CD deploys what mesa-gitops says, so the new tag there is the deploy. Reverting that commit is the rollback.
+  gitops:
+    needs: [image, push]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ env.GITOPS_REPO }}
+          ref: main
+          token: ${{ secrets.GITOPS_TOKEN }}
+      - name: Write the new tag
+        env:
+          TAG: ${{ needs.image.outputs.tag }}
+          SOURCE: ${{ github.repository }}@${{ github.sha }}
+        run: |
+          python3 scripts/set-values.py "$GITOPS_VALUES_FILE" "image.tag=$TAG" "migration.image.tag=$TAG"
+          if git diff --quiet; then echo "mesa-gitops already has $TAG"; exit 0; fi
+          git config user.name "mesa-ci-bot"
+          git config user.email "mesa-ci-bot@users.noreply.github.com"
+          git commit -qam "chore(llmtrace-chatbot): deploy $TAG" -m "Built from $SOURCE"
+          for i in 1 2 3 4 5; do
+            git push origin HEAD:main && exit 0
+            echo "another pipeline pushed first, attempt $i"
+            git pull -q --rebase origin main
+          done
+          exit 1

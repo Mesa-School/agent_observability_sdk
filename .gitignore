@@ -59,3 +59,6 @@ llmtrace-demo.jsonl
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Programs built by make sim, make load and make aws-programs
+sdk/laravel-go/bin/

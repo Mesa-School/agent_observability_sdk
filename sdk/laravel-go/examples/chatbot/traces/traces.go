@@ -25,12 +25,13 @@ var ErrUnreachable = errors.New("MongoDB can't be reached. If it runs on this ma
 type Reader struct {
 	URL, Database, Collection, Project string
 
-	mu     sync.Mutex
-	client *mongo.Client
+	mu      sync.Mutex
+	client  *mongo.Client
+	indexed sync.Once
 }
 
-// spans returns the collection, connecting on first use.
-func (r *Reader) spans() (*mongo.Collection, error) {
+// database returns the database, connecting on first use.
+func (r *Reader) database() (*mongo.Database, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.client == nil {
@@ -41,7 +42,16 @@ func (r *Reader) spans() (*mongo.Collection, error) {
 		}
 		r.client = client
 	}
-	return r.client.Database(r.Database).Collection(r.Collection), nil
+	return r.client.Database(r.Database), nil
+}
+
+// spans returns the collection of spans.
+func (r *Reader) spans() (*mongo.Collection, error) {
+	db, err := r.database()
+	if err != nil {
+		return nil, err
+	}
+	return db.Collection(r.Collection), nil
 }
 
 // Server returns the address from the connection string, without the password.

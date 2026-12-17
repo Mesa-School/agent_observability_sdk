@@ -90,10 +90,12 @@ is in [docs/architecture.md](docs/architecture.md).
 │   ├── *.go                    what applications use: New, Middleware, Trace, With
 │   ├── internal/               queue, cost, provider formats, MongoDB
 │   ├── tests/                  tests that use it the way an application does
-│   └── examples/chatbot/       the chatbot in Laravel Go, with Chat, Traces and Costs pages
+│   ├── examples/chatbot/       the chatbot in Laravel Go: Dashboard, Chat, Traces, Costs and Load test pages
+│   └── examples/loadtest/      a simulated model and a load generator, for make sim and make load
 ├── examples/chatbot/           Demo app: chat with a tool-using agent on OpenRouter, traced into
 │                               MongoDB, with Traces and Costs pages (Streamlit, no Docker)
 ├── infra/stage1/               Docker Compose: PostgreSQL + a provisioned Grafana dashboard
+├── infra/aws-loadtest/         Load test of the Laravel Go SDK on AWS: CloudFormation and scripts
 ├── docs/                       Usage guide, architecture, research report and notes, the visual plan
 ├── .env.example                Settings for the demo app (copy to .env, which git ignores)
 └── .github/workflows/          CI: tests against real PostgreSQL, MySQL and MongoDB
@@ -144,6 +146,8 @@ You need Go 1.27+, `make` and a MongoDB, local or on Atlas. On Windows, use Ubun
 cd sdk/laravel-go
 make chat      # chat with a traced agent on http://localhost:8000
 make logs      # the last questions: input, output, and the time of each step
+make sim       # the chatbot with a simulated model, for load tests
+make load      # in a second window: thousands of questions a second, watched on its Load test page
 ```
 
 It uses the OpenRouter key and the MongoDB from `.env`, like the Python chatbot. Without a key, a stand-in answers for free.
@@ -152,8 +156,9 @@ It uses the OpenRouter key and the MongoDB from `.env`, like the Python chatbot.
 |---|---|
 | ![Laravel Go chat page](docs/images/laravel-go-chat.png) | ![Laravel Go traces page](docs/images/laravel-go-trace.png) |
 
-[sdk/laravel-go/README.md](sdk/laravel-go/README.md) has the PowerShell commands, diagrams of how it works, and how
-to add it to your application.
+[sdk/laravel-go/README.md](sdk/laravel-go/README.md) has the PowerShell commands, diagrams of how it works, how
+to add it to your application, and what a load test on a laptop showed. To run the load test on AWS, see
+[infra/aws-loadtest](infra/aws-loadtest).
 
 ### 4. Or run PostgreSQL + Grafana (Docker)
 

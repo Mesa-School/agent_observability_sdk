@@ -30,11 +30,11 @@ Your code never waits for tracing: each finished step, called a *span*, goes int
 
 It stores the same documents as the [Python SDK](../python), plus `duration_ms` and `metadata`, so both can share a collection and the same trace pages. Laravel Go is still in beta, so run the tests before you move to a newer version of it.
 
-**On this page:** [Try it](#try-it) · [See the traces](#see-the-traces-in-mongodb) · [Add it to your application](#add-it-to-your-application) · [How it works](#how-it-works) · [Settings](#settings) · [Work on this SDK](#work-on-this-sdk)
+**On this page:** [Try it](#try-it) · [See the traces](#see-the-traces-in-mongodb) · [Test it under load](#test-it-under-load) · [Add it to your application](#add-it-to-your-application) · [How it works](#how-it-works) · [Settings](#settings) · [Work on this SDK](#work-on-this-sdk)
 
 ## Try it
 
-[`examples/chatbot`](examples/chatbot) is a chat page with an agent that can use a calculator, a clock and a small docs search. Under each answer you see what the agent did, and its trace is one click away.
+[`examples/chatbot`](examples/chatbot) is a web app with an agent that can use a calculator, a clock and a small docs search. Under each answer you see what the agent did, and its trace is one click away. A dashboard adds up all the questions.
 
 ![The chat page: three questions, and under each answer a timeline with the LLM calls, the tool, tokens, cost and time](../../docs/images/laravel-go-chat.png)
 
@@ -59,13 +59,15 @@ systemctl start mongod
 make chat
 ```
 
-**4. Open <http://localhost:8000>** and ask something. Stop the chatbot with `Ctrl+C`. If port 8000 is taken, use `make chat PORT=8001`.
+**4. Open <http://localhost:8000>,** choose **Chat**, and ask something. Stop the chatbot with `Ctrl+C`. If port 8000 is taken, use `make chat PORT=8001`.
 
 | Page | What it shows |
 |---|---|
+| **Dashboard** | Questions, answer time and cost over the last hour to 30 days. Who asked, from which device, system, browser and country. The models, the tools, and what failed |
 | **Chat** | The conversation. Click the line under an answer to open its trace |
 | **Traces** | The steps of each question on a timeline. Open a step to see what went in and what came out |
 | **Costs** | Spending per hour or day, per model and per user |
+| **Load test** | During a [load test](#test-it-under-load): questions a minute, answer time, CPU, and spans written or dropped. Also each past test |
 
 ## See the traces in MongoDB
 
@@ -99,6 +101,48 @@ Output: 12 * 12 is 144.
 **As documents,** open the collection in [MongoDB Compass](https://www.mongodb.com/products/tools/compass). Filter by `{ project_id: "laravel-chatbot" }`, because the Python chatbot can write to the same one. The MongoDB on your machine is at `mongodb://localhost:27017`. On Windows, keep the Ubuntu window from step 2 open for it.
 
 The chatbot's pages and `make logs` only show its own project. For the traces of your application, use the viewer of the [Python chatbot](../../examples/chatbot). Point its `MONGO_CONNECTION_STRING` and `MONGO_DATABASE` at your database, and set `LLMTRACE_PROJECT` to your project.
+
+## Test it under load
+
+`make sim` runs the chatbot with a simulated model, and `make load` sends it questions at the rate you plan, as users on phones, tablets and laptops in many countries would. Neither needs an API key, and neither touches the MongoDB in `.env`: the spans go to the database `llmtrace_load` in the MongoDB on your machine.
+
+**1. Start the chatbot,** in Ubuntu, in this folder:
+
+```shell
+systemctl start mongod
+make sim
+```
+
+**2. Send questions,** from a second Ubuntu window, in this folder:
+
+```shell
+make load PLAN=1m:100,3m:500 NAME="First try"
+```
+
+Each stage of `PLAN` moves to a rate, in questions a second, over a time: `1m:100` rises to 100 a second over one minute, and `3m:500` then rises to 500 over three. Stop early with `Ctrl+C`.
+
+**3. Watch it** on the **Load test** page, <http://localhost:8000/#load>. Every 5 seconds, each app server saves how many requests it answered and how fast, its CPU and memory, and how many spans the SDK wrote and dropped. The load generator saves what it sent. When the test ends, it prints a summary, and the run stays on the page.
+
+### What a laptop managed
+
+On one laptop with 14 cores, with the app, MongoDB, the simulated model and the load generator all on it:
+
+| Plan | Questions | Best minute | Answer time p50, p95, p99 | App CPU, peak | Spans written | Spans dropped |
+|---|---|---|---|---|---|---|
+| `20s:50,40s:200` | 5,500 | 5,606 | 1.9 s, 3.0 s, 3.7 s | 5% | 22,014 | 0 |
+| `30s:150,90s:600` | 36,000 | 26,596 | 1.9 s, 3.0 s, 3.7 s | 23% | 144,142 | 0 |
+| `30s:200,2m:1500,2m:3000,1m:3000` | 537,744 | 176,534 | 2.3 s, 5.9 s, 15.3 s | 85% | 727,660 | 1,378,257 |
+
+The simulated model alone takes about 1.9 seconds. Every question got its answer.
+
+- **Up to about 1,000 questions a second,** 4,000 spans a second, the SDK wrote every span.
+- **From about 1,100 a second,** MongoDB took no more than 3,500 to 4,800 spans a second. The SDK's queue of 10,000 spans filled, and it [dropped the rest](#when-mongodb-is-slow-or-down) rather than slow the answers down. MongoDB shared the laptop's CPU with everything else here. The test on AWS gives it a machine of its own.
+- **At 3,000 a second,** the laptop's CPU reached 90 to 99%, and the slowest answers took 15 seconds.
+- **The Dashboard reads every span of its period.** With 900,000 spans it takes about 10 seconds. The Load test page only reads the 5-second samples, and stays fast.
+
+### On AWS
+
+[`infra/aws-loadtest`](../../infra/aws-loadtest) runs the same test on three machines: the app with the SDK, MongoDB, and the load generator with the model. It costs about 0.57 USD an hour, until you delete it.
 
 ## Add it to your application
 
@@ -397,4 +441,5 @@ flowchart LR
 | `internal/jsonvalue` | Copies values so that the application can keep changing them |
 | `internal/spantest`, `internal/hook` | Helpers for the tests |
 | `tests` | Tests that use the SDK the way an application does. The tests of one internal package are beside it |
-| `examples/chatbot` | The chatbot: a Laravel Go application that uses the SDK, with the command behind `make logs` |
+| `examples/chatbot` | The chatbot: a Laravel Go application that uses the SDK, with the command behind `make logs`, and the Dashboard and Load test pages |
+| `examples/loadtest` | The simulated model and the load generator of `make sim` and `make load` |

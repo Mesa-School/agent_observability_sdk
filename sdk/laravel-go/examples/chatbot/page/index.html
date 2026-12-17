@@ -3,18 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Agent chat</title>
+  <title>llmtrace</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
+  <script src="charts.js" defer></script>
+  <script src="dashboard.js" defer></script>
+  <script src="load.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
   <aside>
-    <h1>Agent chat</h1>
+    <h1>llmtrace</h1>
+    <p class="quiet">What your agent did, and what it cost</p>
     <nav>
+      <a href="#dashboard">Dashboard</a>
       <a href="#chat">Chat</a>
       <a href="#traces">Traces</a>
       <a href="#costs">Costs</a>
+      <a href="#load">Load test</a>
     </nav>
     <button id="new-chat" type="button">New chat</button>
     <label for="user">Your user ID</label>

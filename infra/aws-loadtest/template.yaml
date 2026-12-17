@@ -1,0 +1,284 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  A load test environment for llmtrace: the Laravel Go chatbot with the SDK on
+  one machine, MongoDB on another, and a simulated model with the load
+  generator on a third. Delete the stack when the tests are done; it costs
+  about 0.57 USD an hour with the default machines in ap-south-1.
+
+Parameters:
+  AllowedCidr:
+    Type: String
+    Description: Who may open the dashboard on port 8000, such as your own IP address with /32.
+    AllowedPattern: '^\d{1,3}(\.\d{1,3}){3}/\d{1,2}$'
+  Bucket:
+    Type: String
+    Description: The S3 bucket that deploy.sh uploaded the programs to.
+  AppInstanceType:
+    Type: String
+    Default: c7g.2xlarge
+    Description: The machine of the chatbot and the SDK, the one under test. Graviton (arm64) only.
+  MongoInstanceType:
+    Type: String
+    Default: m7g.xlarge
+    Description: The machine of MongoDB. Graviton (arm64) only.
+  DriverInstanceType:
+    Type: String
+    Default: c7g.2xlarge
+    Description: The machine of the simulated model and the load generator. Graviton (arm64) only.
+  MongoDiskGB:
+    Type: Number
+    Default: 100
+    MinValue: 20
+    Description: The disk of MongoDB. A million questions take about 2 GB of it.
+  Image:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+
+Resources:
+  Network:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.40.0.0/16
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags: [{ Key: Name, Value: !Ref AWS::StackName }]
+
+  Gateway:
+    Type: AWS::EC2::InternetGateway
+
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Network
+      InternetGatewayId: !Ref Gateway
+
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Network
+      CidrBlock: 10.40.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs ""]
+      MapPublicIpOnLaunch: true
+      Tags: [{ Key: Name, Value: !Ref AWS::StackName }]
+
+  Routes:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Network
+
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref Routes
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref Gateway
+
+  SubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref Subnet
+      RouteTableId: !Ref Routes
+
+  # The machines reach each other on any port. From outside, only the
+  # dashboard is open, and only to AllowedCidr. There is no SSH: use
+  # Session Manager (aws ssm start-session) to get a shell.
+  Firewall:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: llmtrace load test
+      VpcId: !Ref Network
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 8000, ToPort: 8000, CidrIp: !Ref AllowedCidr, Description: the dashboard }
+
+  FirewallInside:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref Firewall
+      IpProtocol: "-1"
+      SourceSecurityGroupId: !Ref Firewall
+      Description: the machines of the stack
+
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: read-the-programs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: s3:GetObject, Resource: !Sub "arn:aws:s3:::${Bucket}/llmtrace/*" }
+
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref Role]
+
+  Mongo:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref Image
+      InstanceType: !Ref MongoInstanceType
+      SubnetId: !Ref Subnet
+      PrivateIpAddress: 10.40.1.10
+      SecurityGroupIds: [!Ref Firewall]
+      IamInstanceProfile: !Ref Profile
+      MetadataOptions: { HttpTokens: required }
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: !Ref MongoDiskGB, VolumeType: gp3, Iops: 6000, Throughput: 250, DeleteOnTermination: true }
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-mongo" }]
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -euxo pipefail
+          cat > /etc/yum.repos.d/mongodb-org-8.0.repo <<'REPO'
+          [mongodb-org-8.0]
+          name=MongoDB Repository
+          baseurl=https://repo.mongodb.org/yum/amazon/2023/mongodb-org/8.0/aarch64/
+          gpgcheck=1
+          enabled=1
+          gpgkey=https://pgp.mongodb.com/server-8.0.asc
+          REPO
+          dnf install -y mongodb-org
+          # Only the machines of the stack can reach it, through the firewall.
+          sed -i 's/bindIp: 127.0.0.1/bindIp: 0.0.0.0/' /etc/mongod.conf
+          systemctl enable --now mongod
+
+  App:
+    Type: AWS::EC2::Instance
+    DependsOn: Mongo
+    Properties:
+      ImageId: !Ref Image
+      InstanceType: !Ref AppInstanceType
+      SubnetId: !Ref Subnet
+      PrivateIpAddress: 10.40.1.20
+      SecurityGroupIds: [!Ref Firewall]
+      IamInstanceProfile: !Ref Profile
+      MetadataOptions: { HttpTokens: required }
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: 20, VolumeType: gp3, DeleteOnTermination: true }
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-app" }]
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          aws s3 cp s3://${Bucket}/llmtrace/chatbot /usr/local/bin/chatbot
+          chmod +x /usr/local/bin/chatbot
+          cat > /etc/sysctl.d/90-load.conf <<'SYSCTL'
+          net.core.somaxconn = 65535
+          net.ipv4.tcp_max_syn_backlog = 65535
+          net.ipv4.ip_local_port_range = 1024 65535
+          net.ipv4.tcp_tw_reuse = 1
+          fs.file-max = 2097152
+          SYSCTL
+          sysctl --system
+          token=$(curl -sX PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 300")
+          public=$(curl -s -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/public-ipv4)
+          cat > /etc/llmtrace.env <<ENV
+          APP_ENV=production
+          APP_URL=http://$public:8000
+          TRUSTED_HOSTS=$public,10.40.1.20,localhost
+          SERVER_HOST=0.0.0.0
+          SERVER_PORT=8000
+          SERVER_MAX_CONNECTIONS=0
+          LLMTRACE_MONGO_URL=mongodb://10.40.1.10:27017/?maxPoolSize=200
+          LLMTRACE_DATABASE=llmtrace
+          LLMTRACE_ENVIRONMENT=loadtest
+          OPENROUTER_API_KEY=simulated
+          OPENROUTER_BASE_URL=http://10.40.1.30:9100/v1
+          OPENROUTER_MODEL=simulated/flash
+          ENV
+          # MongoDB installs itself on its machine meanwhile.
+          until (echo > /dev/tcp/10.40.1.10/27017) 2>/dev/null; do sleep 5; done
+          set -a; . /etc/llmtrace.env; set +a
+          (cd /tmp && /usr/local/bin/chatbot llmtrace:migrate)
+          cat > /etc/systemd/system/chatbot.service <<'UNIT'
+          [Unit]
+          Description=llmtrace chatbot
+          After=network-online.target
+          [Service]
+          EnvironmentFile=/etc/llmtrace.env
+          WorkingDirectory=/tmp
+          ExecStart=/usr/local/bin/chatbot serve
+          Restart=always
+          LimitNOFILE=1048576
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+          systemctl daemon-reload
+          systemctl enable --now chatbot
+
+  Driver:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref Image
+      InstanceType: !Ref DriverInstanceType
+      SubnetId: !Ref Subnet
+      PrivateIpAddress: 10.40.1.30
+      SecurityGroupIds: [!Ref Firewall]
+      IamInstanceProfile: !Ref Profile
+      MetadataOptions: { HttpTokens: required }
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: 20, VolumeType: gp3, DeleteOnTermination: true }
+      Tags: [{ Key: Name, Value: !Sub "${AWS::StackName}-driver" }]
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euxo pipefail
+          for program in mockllm loadgen; do
+            aws s3 cp s3://${Bucket}/llmtrace/$program /usr/local/bin/$program
+            chmod +x /usr/local/bin/$program
+          done
+          cat > /etc/sysctl.d/90-load.conf <<'SYSCTL'
+          net.core.somaxconn = 65535
+          net.ipv4.ip_local_port_range = 1024 65535
+          net.ipv4.tcp_tw_reuse = 1
+          fs.file-max = 2097152
+          SYSCTL
+          sysctl --system
+          cat > /etc/systemd/system/mockllm.service <<'UNIT'
+          [Unit]
+          Description=simulated model for llmtrace load tests
+          [Service]
+          ExecStart=/usr/local/bin/mockllm -addr 10.40.1.30:9100
+          Restart=always
+          LimitNOFILE=1048576
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+          systemctl daemon-reload
+          systemctl enable --now mockllm
+          # run-load PLAN NAME runs a test and keeps its whole output in
+          # /var/log/loadgen. load.sh calls it through Systems Manager.
+          mkdir -p /var/log/loadgen
+          cat > /usr/local/bin/run-load <<'SCRIPT'
+          #!/bin/bash
+          ulimit -n 1048576
+          log=/var/log/loadgen/$(date -u +%Y%m%d-%H%M%S).log
+          /usr/local/bin/loadgen -target http://10.40.1.20:8000 -mongo mongodb://10.40.1.10:27017 -database llmtrace \
+            -plan "$1" -name "$2" -max-waiting "${!3:-60000}" > "$log" 2>&1
+          status=$?
+          tail -n 12 "$log"
+          exit $status
+          SCRIPT
+          chmod +x /usr/local/bin/run-load
+
+Outputs:
+  Dashboard:
+    Description: The chatbot's dashboard. Open it from the address in AllowedCidr.
+    Value: !Sub "http://${App.PublicIp}:8000/#load"
+  AppInstance:
+    Value: !Ref App
+  DriverInstance:
+    Value: !Ref Driver
+  MongoInstance:
+    Value: !Ref Mongo

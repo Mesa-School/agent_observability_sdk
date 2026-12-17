@@ -266,15 +266,25 @@ func TestTheLogsCommandShowsInputOutputAndTime(t *testing.T) {
 
 func TestThePageSaysHowToStartMongoDBWhenItIsDown(t *testing.T) {
 	client := laraveltest.New(t, bootstrap.Options(), laraveltest.Env(map[string]string{"LLMTRACE_MONGO_URL": "mongodb://127.0.0.1:1", "OPENROUTER_API_KEY": ""}))
-	for _, path := range []string{"/api/traces", "/api/traces/x", "/api/costs?hours=1"} {
+	for _, path := range []string{"/api/traces", "/api/traces/x", "/api/costs?hours=1", "/api/overview?hours=1", "/api/load?minutes=15", "/api/load/runs"} {
 		client.GetJSON(path).AssertStatus(http.StatusServiceUnavailable).AssertSee("systemctl start mongod")
 	}
 }
 
 func TestThePageAndItsFilesAreServed(t *testing.T) {
 	client, _ := newChatbot(t, nil)
-	client.Get("/").AssertOK().AssertSee("Agent chat")
-	client.Get("/app.js").AssertOK().AssertHeader("Content-Type", "text/javascript; charset=utf-8")
+	client.Get("/").AssertOK().AssertSee("llmtrace").AssertSee("Load test")
+	for _, script := range []string{"/app.js", "/charts.js", "/dashboard.js", "/load.js"} {
+		client.Get(script).AssertOK().AssertHeader("Content-Type", "text/javascript; charset=utf-8")
+	}
 	client.Get("/style.css").AssertOK().AssertHeader("Content-Type", "text/css; charset=utf-8")
 	client.Get("/page.go").AssertNotFound()
+}
+
+// A load balancer and Kubernetes check the health of a pod at its own IP
+// address, which isn't a host the chatbot trusts in production.
+func TestTheHealthCheckAnswersOnAnyHost(t *testing.T) {
+	client, _ := newChatbot(t, map[string]string{"APP_ENV": "production", "APP_URL": "https://llmtrace.example.org"})
+	client.Get("/").AssertStatus(http.StatusBadRequest) // the host isn't trusted
+	client.Get("/healthz").AssertOK()
 }

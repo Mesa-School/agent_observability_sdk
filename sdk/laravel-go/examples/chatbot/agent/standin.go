@@ -39,31 +39,52 @@ func pickTool(question string) (name, arguments string) {
 	return name, string(data)
 }
 
+// A chatRequest is what the stand-in and the simulated model read of a call.
+type chatRequest struct {
+	Model    string
+	Messages []struct{ Role, Content string }
+}
+
+// reply answers a chat as the stand-in does: a question gets a tool call, and a
+// tool's result is repeated after intro. It tells whether it called a tool.
+func (chat *chatRequest) reply(intro string) (message map[string]any, toolCall bool) {
+	last := chat.Messages[len(chat.Messages)-1]
+	if last.Role != "user" {
+		return map[string]any{"role": "assistant", "content": intro + "\n\n" + last.Content}, false
+	}
+	name, arguments := pickTool(last.Content)
+	return map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{map[string]any{"id": "call_1", "type": "function",
+		"function": map[string]any{"name": name, "arguments": arguments}}}}, true
+}
+
+// completion is the body of a reply in the OpenAI chat completions API.
+func completion(model string, message map[string]any, toolCall bool, usage map[string]any) ([]byte, error) {
+	finish := "stop"
+	if toolCall {
+		finish = "tool_calls"
+	}
+	return json.Marshal(map[string]any{
+		"id": "chatcmpl-demo", "object": "chat.completion", "created": time.Now().Unix(), "model": model,
+		"choices": []any{map[string]any{"index": 0, "finish_reason": finish, "message": message}},
+		"usage":   usage,
+	})
+}
+
 func (standIn) RoundTrip(req *http.Request) (*http.Response, error) {
 	defer req.Body.Close()
-	var chat struct {
-		Messages []struct{ Role, Content string }
-	}
+	var chat chatRequest
 	if err := json.NewDecoder(req.Body).Decode(&chat); err != nil {
 		return nil, err
 	}
 	time.Sleep(150 * time.Millisecond)
 
-	last := chat.Messages[len(chat.Messages)-1]
-	message := map[string]any{"role": "assistant", "content": "This is a stand-in, not a real model. Here is what its tool found:\n\n" + last.Content}
-	finish, input, output := "stop", 1480, 24
-	if last.Role == "user" {
-		name, arguments := pickTool(last.Content)
-		message = map[string]any{"role": "assistant", "content": nil, "tool_calls": []any{map[string]any{"id": "call_1", "type": "function",
-			"function": map[string]any{"name": name, "arguments": arguments}}}}
-		finish, input, output = "tool_calls", 1440, 18
+	message, toolCall := chat.reply("This is a stand-in, not a real model. Here is what its tool found:")
+	input, output := 1480, 24
+	if toolCall {
+		input, output = 1440, 18
 	}
-	body, err := json.Marshal(map[string]any{
-		"id": "chatcmpl-demo", "object": "chat.completion", "created": time.Now().Unix(), "model": standInModel,
-		"choices": []any{map[string]any{"index": 0, "finish_reason": finish, "message": message}},
-		"usage": map[string]any{"prompt_tokens": input, "completion_tokens": output, "total_tokens": input + output,
-			"prompt_tokens_details": map[string]any{"cached_tokens": 1024}},
-	})
+	body, err := completion(standInModel, message, toolCall, map[string]any{"prompt_tokens": input, "completion_tokens": output,
+		"total_tokens": input + output, "prompt_tokens_details": map[string]any{"cached_tokens": 1024}})
 	if err != nil {
 		return nil, fmt.Errorf("stand-in: %w", err)
 	}

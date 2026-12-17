@@ -3,15 +3,19 @@ package bootstrap
 
 import (
 	"cmp"
+	"context"
 	"os"
+	"strings"
 	"time"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/config"
+	"go.laravel.com/middleware"
 
 	llmtrace "github.com/Mesa-School/agent_observability_sdk/sdk/laravel-go"
 	"github.com/Mesa-School/agent_observability_sdk/sdk/laravel-go/examples/chatbot/agent"
 	"github.com/Mesa-School/agent_observability_sdk/sdk/laravel-go/examples/chatbot/commands"
+	"github.com/Mesa-School/agent_observability_sdk/sdk/laravel-go/examples/chatbot/metrics"
 	"github.com/Mesa-School/agent_observability_sdk/sdk/laravel-go/examples/chatbot/routes"
 	"github.com/Mesa-School/agent_observability_sdk/sdk/laravel-go/examples/chatbot/services"
 	"github.com/Mesa-School/agent_observability_sdk/sdk/laravel-go/examples/chatbot/traces"
@@ -28,6 +32,16 @@ func Options() laravel.Options {
 		cfg.FlushInterval = 500 * time.Millisecond
 		reader.URL, reader.Database, reader.Collection, reader.Project = cfg.MongoURL, cfg.Database, cfg.Collection, cfg.Project
 	})
+	// Each server saves a sample of its requests, CPU and memory every five
+	// seconds, for the Load test page.
+	collector := metrics.NewCollector()
+	collector.Spans = func(context.Context) llmtrace.Stats { return tracer.Stats() }
+	collector.Save = func(ctx context.Context, s metrics.Sample) error {
+		if reader.URL == "" { // tracing is off
+			return nil
+		}
+		return reader.SaveSample(ctx, s)
+	}
 	var env *config.Env // nil reads the .env file beside go.mod, as in any Laravel application
 	if dir := os.Getenv("CHATBOT_ENV_DIR"); dir != "" {
 		env = repositoryEnv(dir)
@@ -39,7 +53,19 @@ func Options() laravel.Options {
 			return &services.Services{Agent: agent.New(env), Traces: reader}
 		},
 		Commands: []laravel.Command{&commands.Logs{}},
-		Routes:   laravel.Routes{Bare: routes.Pages, API: routes.API},
+		// The health check answers before any middleware: on any host, as load
+		// balancers and Kubernetes ask the pod's IP address, and uncounted.
+		Routes: laravel.Routes{Bare: routes.Pages, API: routes.API, Health: "/healthz"},
+		Middleware: func(m *laravel.Middleware, _ *config.Config) {
+			m.Global.Prepend(collector) // first, so that it counts the time of all the others
+			// Outside local, Laravel answers only to the host in APP_URL. A server
+			// reached by its IP address, as in a load test, names its hosts here.
+			if hosts := os.Getenv("TRUSTED_HOSTS"); hosts != "" {
+				m.Replace(middleware.TrustHosts{Hosts: strings.Split(hosts, ",")})
+			}
+		},
+		Ticks: []laravel.Tick{{Name: "chatbot-metrics", Every: 5 * time.Second, Run: collector.Flush, RunOnShutdown: true,
+			When: func(host laravel.Host) bool { return host.Kind == laravel.HostServer }}},
 	}
 }
 

@@ -24,7 +24,7 @@ async function api(path, body) {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
   } catch {
-    throw new Error("The chatbot isn't running. Start it again with make chat.");
+    throw new Error("The chatbot can't be reached. Start it again with make chat, or make sim.");
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -35,7 +35,7 @@ async function api(path, body) {
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const count = (n, one, many = one + "s") => `${n.toLocaleString()} ${n === 1 ? one : many}`;
-const money = (n) => (n === null ? "unknown" : n === 0 ? "$0" : "$" + n.toFixed(n < 0.01 ? 6 : 4));
+const money = (n) => (n === null ? "unknown" : n === 0 ? "$0" : "$" + (n >= 1 ? n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : n.toFixed(n < 0.01 ? 6 : 4)));
 const duration = (ms) => (ms < 1 ? `${Math.round(ms * 1000)} µs` : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
 const when = (time) => new Date(time).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const tokens = (t) => t.input_tokens + t.output_tokens;
@@ -66,7 +66,7 @@ const choice = (label, options, current, pick) => el("div", { class: "choice", r
   Object.entries(options).map(([key, text]) => el("button", { type: "button", "aria-pressed": String(key === String(current)), onclick: () => pick(key) }, text)));
 
 const numbers = (values) => el("dl", { class: "numbers" },
-  Object.entries(values).map(([name, value]) => el("div", {}, el("dt", {}, name), el("dd", {}, String(value)))));
+  Object.entries(values).map(([name, value]) => el("div", {}, el("dt", {}, name), el("dd", {}, value instanceof Node ? value : String(value)))));
 
 // bar places a step on a timeline that lasts total milliseconds.
 const bar = (step, total) => el("span", { class: `bar ${step.type}`,
@@ -350,15 +350,18 @@ const table = (title, rows, cells) => el("div", {}, el("h3", {}, title), el("tab
 
 let current = {};
 
+const PAGES = { dashboard: dashboardPage, chat: chatPage, traces: tracesPage, costs: costsPage, load: loadPage };
+
 function open() {
-  const [name, id] = location.hash.slice(1).split("/");
-  const page = { traces: tracesPage, costs: costsPage }[name] ?? chatPage;
+  let [name, id] = location.hash.slice(1).split("/");
+  if (!PAGES[name]) name = "dashboard";
   for (const link of document.querySelectorAll("nav a")) {
-    if (link.hash === "#" + ({ traces: "traces", costs: "costs" }[name] ?? "chat")) link.setAttribute("aria-current", "page");
+    if (link.hash === "#" + name) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
+  current.stop?.(); // a page that refreshes itself stops
   $("view").replaceChildren();
-  current = page($("view"), id);
+  current = PAGES[name]($("view"), id);
 }
 
 $("user").value = state.user;
@@ -370,6 +373,7 @@ $("new-chat").addEventListener("click", () => {
 });
 window.addEventListener("hashchange", open);
 api("about").then(({ model, live, stored_in, server }) => $("about").replaceChildren(
-  el("p", {}, live ? `${model} answers, through OpenRouter.` : "A stand-in answers, because OPENROUTER_API_KEY isn't set in .env."),
+  el("p", {}, !live ? "A stand-in answers, because OPENROUTER_API_KEY isn't set in .env."
+    : model.startsWith("simulated") ? `A simulated model answers (${model}), so that load tests cost nothing.` : `${model} answers, through OpenRouter.`),
   el("p", {}, `Traces go to ${stored_in} in MongoDB, on ${server}.`)), (error) => $("about").replaceChildren(error.message));
 open();

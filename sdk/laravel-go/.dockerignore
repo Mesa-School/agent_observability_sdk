@@ -1,0 +1,5 @@
+# Only what go build needs goes into the image build.
+bin
+coverage.out
+*.md
+**/.env
