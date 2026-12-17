@@ -58,6 +58,11 @@ func Options() laravel.Options {
 		Routes: laravel.Routes{Bare: routes.Pages, API: routes.API, Health: "/healthz"},
 		Middleware: func(m *laravel.Middleware, _ *config.Config) {
 			m.Global.Prepend(collector) // first, so that it counts the time of all the others
+			// On a public host the pages show every conversation, and each question
+			// costs money at the model: CHATBOT_PASSWORD closes them all.
+			if text := os.Getenv("CHATBOT_PASSWORD"); text != "" {
+				m.Global.Append(newPassword(text))
+			}
 			// Outside local, Laravel answers only to the host in APP_URL. A server
 			// reached by its IP address, as in a load test, names its hosts here.
 			if hosts := os.Getenv("TRUSTED_HOSTS"); hosts != "" {

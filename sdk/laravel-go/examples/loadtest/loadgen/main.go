@@ -59,7 +59,8 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	g := &generator{plan: p, targets: strings.Split(*targets, ","), limit: int64(*limit), users: max(*users, 1), failures: map[string]int64{},
+	// The password comes from the environment only, so that it is in neither the shell's history nor the list of processes.
+	g := &generator{plan: p, targets: strings.Split(*targets, ","), password: os.Getenv("LOADGEN_PASSWORD"), limit: int64(*limit), users: max(*users, 1), failures: map[string]int64{},
 		client: newClient(*limit, *timeout)}
 	run := &traces.Run{ID: runID(), Name: cmp.Or(*name, p.String()), Target: *targets, Plan: p.String(), PeakRate: p.Peak(), From: hostname(), Started: time.Now()}
 	g.runID = run.ID
@@ -99,12 +100,13 @@ func main() {
 
 // A generator asks the questions and counts what happened.
 type generator struct {
-	plan    plan
-	targets []string
-	limit   int64
-	users   int
-	runID   string
-	client  *http.Client
+	plan     plan
+	targets  []string
+	password string // the chatbot's CHATBOT_PASSWORD, if it has one
+	limit    int64
+	users    int
+	runID    string
+	client   *http.Client
 
 	sent, answered, failed, skipped, waiting atomic.Int64
 	latency                                  metrics.Histogram
@@ -211,6 +213,9 @@ func (g *generator) ask(n int64) {
 	req.Header.Set("Accept-Language", where.language)
 	req.Header.Set("CF-IPCountry", where.country)
 	req.Header.Set("X-Load-Test", g.runID)
+	if g.password != "" {
+		req.SetBasicAuth("loadgen", g.password)
+	}
 
 	g.sent.Add(1)
 	start := time.Now()

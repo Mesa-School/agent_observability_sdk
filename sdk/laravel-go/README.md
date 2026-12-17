@@ -144,6 +144,16 @@ The simulated model alone takes about 1.9 seconds. Every question got its answer
 
 [`infra/aws-loadtest`](../../infra/aws-loadtest) runs the same test on three machines: the app with the SDK, MongoDB, and the load generator with the model. It costs about 0.57 USD an hour, until you delete it.
 
+### On a public host
+
+Set `CHATBOT_PASSWORD`, and every page and API call asks for it, with any user name; `/healthz` stays open for the load balancer. Behind a load balancer, `TRUSTED_PROXIES` names the networks whose `X-Forwarded-For` the chatbot believes, such as `10.0.0.0/16`, so that traces keep the visitor's address. To send it questions, give the load generator the password in its environment, never on its command line:
+
+```shell
+LOADGEN_PASSWORD='the password' bin/loadgen -target https://chatbot.example.org -plan 1m:20
+```
+
+With an `OPENROUTER_API_KEY`, every one of those questions goes to the real model and is paid for.
+
 ## Add it to your application
 
 Four places change:

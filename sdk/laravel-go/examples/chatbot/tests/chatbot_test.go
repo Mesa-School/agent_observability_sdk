@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -298,6 +299,24 @@ func TestThePageAndItsFilesAreServed(t *testing.T) {
 	}
 	client.Get("/style.css").AssertOK().AssertHeader("Content-Type", "text/css; charset=utf-8")
 	client.Get("/page.go").AssertNotFound()
+}
+
+// On a public host the pages show every conversation, and each question costs
+// money at the model. CHATBOT_PASSWORD closes them, but not the health check.
+func TestAPasswordClosesEveryPageButTheHealthCheck(t *testing.T) {
+	t.Setenv("CHATBOT_PASSWORD", "open sesame")
+	client, _ := newChatbot(t, nil)
+	basic := func(user, password string) string {
+		return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+password))
+	}
+	client.Get("/").AssertStatus(http.StatusUnauthorized).AssertHeader("WWW-Authenticate", `Basic realm="llmtrace", charset="UTF-8"`)
+	ask(client, "asha", "chat-1", message{"role": "user", "content": "1 + 1"}).AssertStatus(http.StatusUnauthorized)
+	client.WithHeader("Authorization", basic("asha", "sesame")).GetJSON("/api/traces").AssertStatus(http.StatusUnauthorized)
+	client.Get("/healthz").AssertOK()
+
+	signedIn := client.WithHeader("Authorization", basic("anyone", "open sesame"))
+	signedIn.Get("/").AssertOK().AssertSee("llmtrace")
+	signedIn.PostJSON("/api/chat", map[string]any{"messages": []message{{"role": "user", "content": "1 + 1"}}, "user_id": "asha"}).AssertOK()
 }
 
 // A load balancer and Kubernetes check the health of a pod at its own IP

@@ -86,6 +86,26 @@ func TestTheGeneratorKeepsToThePlanAndCountsWhatFailed(t *testing.T) {
 	}
 }
 
+// A chatbot on a public host asks for its password (CHATBOT_PASSWORD).
+func TestTheGeneratorSendsThePasswordWithEveryQuestion(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, password, _ := r.BasicAuth(); password != "open sesame" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Write([]byte(`{"answer": "4"}`))
+	}))
+	defer server.Close()
+
+	p, _ := parsePlan("500ms:20")
+	g := &generator{plan: p, targets: []string{server.URL}, password: "open sesame", limit: 100, users: 1, runID: "test",
+		failures: map[string]int64{}, client: newClient(100, 5*time.Second)}
+	g.run(context.Background(), nil)
+	if s := g.summary(); s.Sent == 0 || s.Failed != 0 {
+		t.Errorf("sent %d, failed %v: want every question answered", s.Sent, s.Failures)
+	}
+}
+
 func TestTheGeneratorSkipsWhatItCantWaitFor(t *testing.T) {
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
