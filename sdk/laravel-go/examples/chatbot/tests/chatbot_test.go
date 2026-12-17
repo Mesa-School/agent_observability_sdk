@@ -250,6 +250,25 @@ func TestAQuestionIsStoredWithTheDeviceItCameFrom(t *testing.T) {
 	client.Command("chatbot:logs").AssertSuccessful().AssertOutputContains("From:   " + from)
 }
 
+// Behind a load balancer every request comes from the balancer's address. The
+// visitor's own is in X-Forwarded-For, which only a trusted proxy may set.
+func TestTheVisitorsAddressIsReadFromTrustedProxiesOnly(t *testing.T) {
+	t.Setenv("TRUSTED_PROXIES", "10.0.0.0/16")
+	client, _ := newChatbot(t, nil)
+	for _, c := range []struct{ peer, forwarded, stored string }{
+		{"10.0.3.7", "103.21.4.87", "103.21.4.0"},        // through the load balancer
+		{"198.51.100.20", "103.21.4.87", "198.51.100.0"}, // from anyone else, who can't say where it comes from
+	} {
+		answer := client.WithIP(c.peer).WithHeader("X-Forwarded-For", c.forwarded).
+			PostJSON("/api/chat", map[string]any{"messages": []message{{"role": "user", "content": "1 + 1"}}, "user_id": "asha"}).AssertOK().
+			JSON[struct {
+			TraceID string `json:"trace_id"`
+		}]()
+		flush(t, client)
+		client.GetJSON("/api/traces/"+answer.TraceID).AssertOK().AssertJSONPath("trace.from", c.stored)
+	}
+}
+
 func TestTheLogsCommandShowsInputOutputAndTime(t *testing.T) {
 	client, _ := newChatbot(t, nil)
 	client.Command("chatbot:logs").AssertSuccessful().AssertOutputContains("No questions yet")

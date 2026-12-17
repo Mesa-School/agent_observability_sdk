@@ -63,6 +63,11 @@ func Options() laravel.Options {
 			if hosts := os.Getenv("TRUSTED_HOSTS"); hosts != "" {
 				m.Replace(middleware.TrustHosts{Hosts: strings.Split(hosts, ",")})
 			}
+			// Behind a load balancer, the visitor's address is in X-Forwarded-For,
+			// which Laravel reads only from the proxies named here, such as 10.0.0.0/16.
+			if proxies := os.Getenv("TRUSTED_PROXIES"); proxies != "" {
+				m.Proxies = strings.Split(proxies, ",")
+			}
 		},
 		Ticks: []laravel.Tick{{Name: "chatbot-metrics", Every: 5 * time.Second, Run: collector.Flush, RunOnShutdown: true,
 			When: func(host laravel.Host) bool { return host.Kind == laravel.HostServer }}},

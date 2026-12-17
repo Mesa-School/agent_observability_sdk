@@ -271,7 +271,7 @@ The chatbot does this: see `client` in [`app.js`](examples/chatbot/page/app.js).
 
 - **This is personal data.** Tell your users about it. `LLMTRACE_COLLECT_METADATA=false` turns it off.
 - **Never stored:** cookies, login tokens, the request's body, and the parameters and path of its address. Only the route's pattern is.
-- **The IP address** loses its last part, unless you set `LLMTRACE_FULL_IP=true`. Behind a load balancer, list it in Laravel's `Middleware.Proxies`, or you get the balancer's address.
+- **The IP address** loses its last part, unless you set `LLMTRACE_FULL_IP=true`. Behind a load balancer, list it in Laravel's `Middleware.Proxies`, or you get the balancer's address. The demo chatbot takes that list from `TRUSTED_PROXIES`, such as `10.0.0.0/16`.
 - **`country`** is there when Cloudflare, CloudFront or Vercel is in front of your application.
 - **Routes in `Routes.Bare`** have no `route`. Commands and scheduled work only have `server`.
 
